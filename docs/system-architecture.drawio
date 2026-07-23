@@ -1,0 +1,119 @@
+<mxGraphModel adaptiveColors="auto">
+  <root>
+    <mxCell id="0"/>
+    <mxCell id="1" parent="0"/>
+    <mxCell id="title" value="home-router 전체 시스템 아키텍처" style="text;html=1;align=center;verticalAlign=middle;fontSize=20;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="430" y="40" width="460" height="30" as="geometry"/>
+    </mxCell>
+    <mxCell id="internet" value="&#127760; 인터넷" style="shape=cloud;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=14;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="80" y="20" width="240" height="100" as="geometry"/>
+    </mxCell>
+    <mxCell id="router" value="&#128739; home-router — 단일 Go 바이너리" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;fontSize=15;fontStyle=1;fillColor=#f5f5f5;strokeColor=#666666;container=1;collapsible=0;pointerEvents=0;" vertex="1" parent="1">
+      <mxGeometry x="60" y="180" width="880" height="460" as="geometry"/>
+    </mxCell>
+    <mxCell id="natc" value="&lt;b&gt;NAT / 포트포워딩&lt;/b&gt;&lt;br&gt;&lt;br&gt;iptables&lt;br&gt;MASQUERADE · DNAT&lt;br&gt;헤어핀 NAT&lt;br&gt;MSS 클램핑" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="router">
+      <mxGeometry x="20" y="40" width="200" height="360" as="geometry"/>
+    </mxCell>
+    <mxCell id="wanc" value="&lt;b&gt;DHCP 클라이언트&lt;/b&gt;&lt;br&gt;WAN IP 획득·갱신" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="router">
+      <mxGeometry x="260" y="40" width="190" height="80" as="geometry"/>
+    </mxCell>
+    <mxCell id="ddns" value="&lt;b&gt;DDNS 클라이언트&lt;/b&gt;&lt;br&gt;Cloudflare · DuckDNS · 웹훅" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="router">
+      <mxGeometry x="470" y="40" width="190" height="80" as="geometry"/>
+    </mxCell>
+    <mxCell id="net" value="&lt;b&gt;network / iface&lt;/b&gt;&lt;br&gt;netlink IP·라우트" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="router">
+      <mxGeometry x="260" y="160" width="190" height="80" as="geometry"/>
+    </mxCell>
+    <mxCell id="mon" value="&lt;b&gt;Monitor&lt;/b&gt;&lt;br&gt;conntrack · GeoIP&lt;br&gt;트래픽 분석" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="router">
+      <mxGeometry x="470" y="160" width="190" height="80" as="geometry"/>
+    </mxCell>
+    <mxCell id="dhcps" value="&lt;b&gt;DHCP 서버&lt;/b&gt;&lt;br&gt;풀 · 고정 임대&lt;br&gt;ARP 충돌 탐지" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="router">
+      <mxGeometry x="260" y="280" width="190" height="80" as="geometry"/>
+    </mxCell>
+    <mxCell id="dnss" value="&lt;b&gt;DNS 서버&lt;/b&gt;&lt;br&gt;캐시 · 광고 차단&lt;br&gt;쿼리 로그" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="router">
+      <mxGeometry x="470" y="280" width="190" height="80" as="geometry"/>
+    </mxCell>
+    <mxCell id="api" value="&lt;b&gt;api&lt;/b&gt; — REST + SSE · bcrypt 세션 인증 · go:embed (React dist)" style="rounded=1;whiteSpace=wrap;html=1;horizontal=0;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=0;" vertex="1" parent="router">
+      <mxGeometry x="690" y="40" width="140" height="380" as="geometry"/>
+    </mxCell>
+    <mxCell id="clients" value="&#128187; LAN 클라이언트" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=14;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="80" y="700" width="240" height="80" as="geometry"/>
+    </mxCell>
+    <mxCell id="webui" value="&#128421; React 대시보드&lt;br&gt;(브라우저)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=14;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="640" y="700" width="260" height="80" as="geometry"/>
+    </mxCell>
+    <mxCell id="e1" value="WAN" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;startArrow=classic;endArrow=classic;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="internet" target="natc">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e2" value="LAN" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;startArrow=classic;endArrow=classic;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="natc" target="clients">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e3" value="WAN IP 획득 (DHCP)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;startArrow=classic;endArrow=classic;exitX=1;exitY=0.35;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="internet" target="wanc">
+      <mxGeometry relative="1" as="geometry">
+        <Array as="points">
+          <mxPoint x="415" y="55"/>
+        </Array>
+      </mxGeometry>
+    </mxCell>
+    <mxCell id="e4" value="DNS 레코드 갱신" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=classic;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=1;entryY=0.6;entryDx=0;entryDy=0;" edge="1" parent="1" source="ddns" target="internet">
+      <mxGeometry relative="1" as="geometry">
+        <Array as="points">
+          <mxPoint x="625" y="80"/>
+        </Array>
+      </mxGeometry>
+    </mxCell>
+    <mxCell id="e5" value="업스트림 포워딩" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;startArrow=classic;endArrow=classic;exitX=1;exitY=0.625;exitDx=0;exitDy=0;entryX=1;entryY=0.85;entryDx=0;entryDy=0;" edge="1" parent="1" source="dnss" target="internet">
+      <mxGeometry relative="1" as="geometry">
+        <Array as="points">
+          <mxPoint x="735" y="510"/>
+          <mxPoint x="735" y="105"/>
+        </Array>
+      </mxGeometry>
+    </mxCell>
+    <mxCell id="e6" value="IP 할당" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=classic;exitX=1;exitY=0.3;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="clients" target="dhcps">
+      <mxGeometry relative="1" as="geometry">
+        <Array as="points">
+          <mxPoint x="415" y="724"/>
+        </Array>
+      </mxGeometry>
+    </mxCell>
+    <mxCell id="e7" value="이름 질의" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=classic;exitX=1;exitY=0.7;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="clients" target="dnss">
+      <mxGeometry relative="1" as="geometry">
+        <Array as="points">
+          <mxPoint x="625" y="756"/>
+        </Array>
+      </mxGeometry>
+    </mxCell>
+    <mxCell id="e8" value="HTTP/JSON · SSE" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;startArrow=classic;endArrow=classic;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="webui" target="api">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e9" value="WAN IP 적용" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=classic;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="wanc" target="net">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e10" value="트래픽 관측" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;endArrow=open;exitX=0.3;exitY=1;exitDx=0;exitDy=0;entryX=1;entryY=0.583;entryDx=0;entryDy=0;" edge="1" parent="1" source="mon" target="natc">
+      <mxGeometry relative="1" as="geometry">
+        <Array as="points">
+          <mxPoint x="587" y="430"/>
+        </Array>
+      </mxGeometry>
+    </mxCell>
+    <mxCell id="e11" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;endArrow=open;strokeColor=#6c8ebf;exitX=0;exitY=0.105;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="api" target="ddns">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e12" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;endArrow=open;strokeColor=#6c8ebf;exitX=0;exitY=0.42;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="api" target="mon">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e13" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;endArrow=open;strokeColor=#6c8ebf;exitX=0;exitY=0.71;exitDx=0;exitDy=0;entryX=1;entryY=0.375;entryDx=0;entryDy=0;" edge="1" parent="1" source="api" target="dnss">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e14" value="제어 · 조회" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;endArrow=open;strokeColor=#6c8ebf;exitX=0;exitY=0.263;exitDx=0;exitDy=0;entryX=1;entryY=0.278;entryDx=0;entryDy=0;" edge="1" parent="1" source="api" target="natc">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e15" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;endArrow=open;strokeColor=#6c8ebf;exitX=0;exitY=0.6;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="api" target="dhcps">
+      <mxGeometry relative="1" as="geometry">
+        <Array as="points">
+          <mxPoint x="415" y="448"/>
+        </Array>
+      </mxGeometry>
+    </mxCell>
+  </root>
+</mxGraphModel>
