@@ -3,8 +3,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"github.com/insomniacslk/dhcp/dhcpv4/nclient4"
-	"golang.org/x/net/context"
 	"home-router/api"
 	"home-router/ddns"
 	"home-router/dhcp"
@@ -23,6 +21,9 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/insomniacslk/dhcp/dhcpv4/nclient4"
+	"golang.org/x/net/context"
 )
 
 func main() {
@@ -112,7 +113,7 @@ func main() {
 		dnsQueryLog.Label = pool.Label
 
 		listenAddr := cfg.Dns.Listen
-		if listenAddr == "" {
+		if len(listenAddr) == 0 {
 			listenAddr = cfg.Dhcp.Server.Gateway + ":53"
 		}
 
