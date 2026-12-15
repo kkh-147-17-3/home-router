@@ -12,32 +12,55 @@ export default function DNSPage() {
   const fetchCache = useCallback(() => getDNSCacheStats(), [])
   const fetchBlocker = useCallback(() => getDNSBlockerStats(), [])
   const fetchWhitelist = useCallback(() => getWhitelist(), [])
-  const { data: stats, loading } = usePolling(fetchStats, 10000)
+  const { data: stats, loading, error } = usePolling(fetchStats, 10000)
   const { data: cacheStats } = usePolling(fetchCache, 10000)
   const { data: blockerStats } = usePolling(fetchBlocker, 10000)
   const { data: whitelist, refresh: refreshWhitelist } = usePolling(fetchWhitelist, 30000)
   const [tab, setTab] = useState('querylog')
 
+  if (error) return <div role="alert">DNS disabled or unavailable</div>
   if (loading) return <Spin className="flex justify-center mt-20" size="large" />
 
   return (
-    <Tabs activeKey={tab} onChange={setTab} items={[
-      { key: 'querylog', label: 'Query Log', children: <QueryLogTable /> },
-      {
-        key: 'stats',
-        label: 'Statistics',
-        children: <DNSStatsView stats={stats!} cacheStats={cacheStats!} blockerStats={blockerStats!} />,
-      },
-      {
-        key: 'blocklist',
-        label: 'Blocklists',
-        children: <BlocklistView sources={whitelist?.sources || []} />,
-      },
-      {
-        key: 'whitelist',
-        label: 'Whitelist',
-        children: <WhitelistTable entries={whitelist?.entries || []} onRefresh={refreshWhitelist} />,
-      },
-    ]} />
+    <div>
+      {blockerStats?.failed && (
+        <div role="alert">Blocklist update failed · Last successful list retained</div>
+      )}
+      {blockerStats && (
+        <div>
+          Last successful reload ·{' '}
+          {blockerStats.lastSuccess.startsWith('0001')
+            ? '—'
+            : new Date(blockerStats.lastSuccess).toLocaleString()}
+        </div>
+      )}
+      <Tabs
+        destroyOnHidden
+        activeKey={tab}
+        onChange={setTab}
+        items={[
+          { key: 'querylog', label: 'Query Log', children: <QueryLogTable /> },
+          {
+            key: 'stats',
+            label: 'Statistics',
+            children: (
+              <DNSStatsView stats={stats!} cacheStats={cacheStats!} blockerStats={blockerStats!} />
+            ),
+          },
+          {
+            key: 'blocklist',
+            label: 'Blocklists',
+            children: <BlocklistView sources={whitelist?.sources || []} />,
+          },
+          {
+            key: 'whitelist',
+            label: 'Whitelist',
+            children: (
+              <WhitelistTable entries={whitelist?.entries || []} onRefresh={refreshWhitelist} />
+            ),
+          },
+        ]}
+      />
+    </div>
   )
 }

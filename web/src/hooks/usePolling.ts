@@ -1,22 +1,45 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 
-export function usePolling<T>(fetcher: () => Promise<T>, intervalMs: number = 10000) {
+export function usePolling<T>(fetcher: () => Promise<T>, intervalMs = 10000) {
   const [data, setData] = useState<T | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-
-  const refresh = useCallback(() => {
-    fetcher()
-      .then((d) => { setData(d); setError(null) })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false))
+  const [updated, setUpdated] = useState(0)
+  const id = useRef(0)
+  const busy = useRef(false)
+  const refresh = useCallback(async () => {
+    if (busy.current) return
+    busy.current = true
+    const seq = ++id.current
+    try {
+      const result = await fetcher()
+      if (seq === id.current) {
+        setData(result)
+        setUpdated(Date.now())
+        setError(null)
+      }
+    } catch (e) {
+      if (seq === id.current) setError(e instanceof Error ? e.message : 'Request failed')
+    } finally {
+      if (seq === id.current) {
+        setLoading(false)
+        busy.current = false
+      }
+    }
   }, [fetcher])
-
   useEffect(() => {
-    refresh()
-    const id = setInterval(refresh, intervalMs)
-    return () => clearInterval(id)
+    setLoading(true)
+    setData(null)
+    setUpdated(0)
+    void refresh()
+    const tick = setInterval(() => {
+      if (!document.hidden) void refresh()
+    }, intervalMs)
+    return () => {
+      clearInterval(tick)
+      ++id.current
+      busy.current = false
+    }
   }, [refresh, intervalMs])
-
-  return { data, loading, error, refresh }
+  return { data, loading, error, refresh, updated }
 }

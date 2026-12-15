@@ -11,7 +11,8 @@ import NetworkPage from './pages/NetworkPage'
 import SystemPage from './pages/SystemPage'
 import LogsPage from './pages/LogsPage'
 import DDNSPage from './pages/DDNSPage'
-import SecurityPage from './pages/SecurityPage'
+import { lazy, Suspense } from 'react'
+const SecurityPage = lazy(() => import('./pages/SecurityPage'))
 
 export default function App() {
   const auth = useAuth()
@@ -20,7 +21,7 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<LoginPage auth={auth} />} />
       <Route element={<ProtectedRoute auth={auth} />}>
-        <Route element={<AppLayout />}>
+        <Route element={<AppLayout logout={auth.logout} />}>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/dhcp" element={<DHCPPage />} />
@@ -30,7 +31,14 @@ export default function App() {
           <Route path="/system" element={<SystemPage />} />
           <Route path="/logs" element={<LogsPage />} />
           <Route path="/ddns" element={<DDNSPage />} />
-          <Route path="/security" element={<SecurityPage />} />
+          <Route
+            path="/security"
+            element={
+              <Suspense fallback="Loading…">
+                <SecurityPage />
+              </Suspense>
+            }
+          />
         </Route>
       </Route>
     </Routes>

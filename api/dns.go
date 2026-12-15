@@ -3,9 +3,9 @@ package api
 import (
 	"encoding/json"
 	hdns "home-router/dns"
-	"log"
+	"home-router/internal/config"
 	"net/http"
-	"strconv"
+	"slices"
 	"strings"
 )
 
@@ -15,7 +15,7 @@ func (s *Server) handleDNSStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stats := s.queryLog.Stats()
-	s.enrichTopClients(stats.TopClients)
+
 	writeJSON(w, stats)
 }
 
@@ -25,39 +25,36 @@ func (s *Server) handleDNSQueryLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limit := 100
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if n, err := strconv.Atoi(l); err == nil && n > 0 && n <= 1000 {
-			limit = n
-		}
-	}
-
-	entries := s.queryLog.Recent(limit)
-
-	// 필터링
-	blockedOnly := r.URL.Query().Get("blocked") == "true"
-	domainFilter := strings.ToLower(r.URL.Query().Get("domain"))
-	clientFilter := r.URL.Query().Get("client")
-
-	if blockedOnly || domainFilter != "" || clientFilter != "" {
-		filtered := make([]interface{}, 0)
-		for _, e := range entries {
-			if blockedOnly && !e.Blocked {
-				continue
-			}
-			if domainFilter != "" && !strings.Contains(strings.ToLower(e.Domain), domainFilter) {
-				continue
-			}
-			if clientFilter != "" && e.ClientIP != clientFilter {
-				continue
-			}
-			filtered = append(filtered, e)
-		}
-		writeJSON(w, filtered)
+	f := eventFilter(r)
+	q := r.URL.Query()
+	f.Kind = "dns"
+	f.Blocked = q.Get("blocked") == "true"
+	f.Client = q.Get("client")
+	f.Domain = q.Get("domain")
+	if s.history != nil {
+		s.list(w, f)
 		return
 	}
-
-	writeJSON(w, entries)
+	out := []hdns.QueryEntry{}
+	for _, e := range s.queryLog.Recent(1000000) {
+		if f.Cursor != "" {
+			if e.ID == f.Cursor {
+				f.Cursor = ""
+			}
+			continue
+		}
+		if ts := e.Timestamp.UnixMilli(); ts < f.From || ts > f.To {
+			continue
+		}
+		if f.Blocked && !e.Blocked || f.Client != "" && f.Client != e.ClientIP || !strings.Contains(e.Domain, strings.ToLower(f.Domain)) {
+			continue
+		}
+		out = append(out, e)
+		if len(out) == f.Limit {
+			break
+		}
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) handleDNSCacheStats(w http.ResponseWriter, r *http.Request) {
@@ -122,14 +119,17 @@ func (s *Server) handleDNSAddWhitelist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.blocker.AddWhitelist(req.Domain)
-
-	// Sync to config and save
-	s.cfg.Dns.Whitelist = append(s.cfg.Dns.Whitelist, req.Domain)
-	if err := s.cfg.Save(); err != nil {
-		log.Printf("[API] 화이트리스트 설정 저장 실패: %v", err)
+	domain := config.Domain(req.Domain)
+	if domain == "" {
+		http.Error(w, "invalid domain", 400)
+		return
 	}
-
+	next := s.cfg.Clone()
+	next.Dns.Whitelist = append(next.Dns.Whitelist, domain)
+	if !s.commit(w, next) {
+		return
+	}
+	s.blocker.AddWhitelist(domain)
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 
@@ -145,38 +145,12 @@ func (s *Server) handleDNSRemoveWhitelist(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	domain = config.Domain(domain)
+	next := s.cfg.Clone()
+	next.Dns.Whitelist = slices.DeleteFunc(next.Dns.Whitelist, func(v string) bool { return v == domain })
+	if !s.commit(w, next) {
+		return
+	}
 	s.blocker.RemoveWhitelist(domain)
-
-	// Sync to config and save
-	for i, d := range s.cfg.Dns.Whitelist {
-		if d == domain {
-			s.cfg.Dns.Whitelist = append(s.cfg.Dns.Whitelist[:i], s.cfg.Dns.Whitelist[i+1:]...)
-			break
-		}
-	}
-	if err := s.cfg.Save(); err != nil {
-		log.Printf("[API] 화이트리스트 설정 저장 실패: %v", err)
-	}
-
 	writeJSON(w, map[string]string{"status": "ok"})
-}
-
-// enrichTopClients adds hostname labels to TopClients entries (IP → hostname).
-func (s *Server) enrichTopClients(clients []hdns.TopEntry) {
-	hostnames := make(map[string]string)
-	for _, sl := range s.cfg.Dhcp.StaticLeases {
-		hostnames[sl.IP] = sl.Name
-	}
-	if s.pool != nil {
-		for _, l := range s.pool.ActiveLeases() {
-			if l.Hostname != "" {
-				hostnames[l.IP] = l.Hostname
-			}
-		}
-	}
-	for i := range clients {
-		if name, ok := hostnames[clients[i].Name]; ok {
-			clients[i].Label = name
-		}
-	}
 }

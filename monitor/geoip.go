@@ -1,124 +1,113 @@
 package monitor
 
 import (
-	"encoding/json"
-	"fmt"
+	"bytes"
+	"compress/gzip"
+	_ "embed"
+	"github.com/oschwald/maxminddb-golang"
+	"io"
+	"log"
 	"net"
-	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 )
 
-type GeoInfo struct {
-	Country     string `json:"country"`
-	CountryCode string `json:"countryCode"`
-	Org         string `json:"org,omitempty"`
-}
+// DB-IP Country Lite, December 2026, CC BY 4.0. See DATA.md.
+//
+//go:embed dbip-country-lite.mmdb.gz
+var countries []byte
 
-// GeoIPCache 는 IP별 국가 정보를 캐싱하는 GeoIP 조회기이다.
-type GeoIPCache struct {
-	cache  map[string]GeoInfo
-	mu     sync.RWMutex
-	client *http.Client
-}
-
-func NewGeoIPCache() *GeoIPCache {
-	return &GeoIPCache{
-		cache: make(map[string]GeoInfo),
-		client: &http.Client{
-			Timeout: 3 * time.Second,
-		},
-	}
-}
-
-// Lookup 은 IP의 국가 정보를 반환한다. 캐시에 있으면 즉시 반환, 없으면 API 조회.
-func (g *GeoIPCache) Lookup(ip string) GeoInfo {
-	// 사설 IP는 조회하지 않음
-	if isPrivateIP(ip) {
-		return GeoInfo{Country: "Private", CountryCode: "XX"}
-	}
-
-	g.mu.RLock()
-	info, ok := g.cache[ip]
-	g.mu.RUnlock()
-	if ok {
-		return info
-	}
-
-	info = g.fetchFromAPI(ip)
-
-	g.mu.Lock()
-	g.cache[ip] = info
-	g.mu.Unlock()
-
-	return info
-}
-
-// LookupAsync 는 비동기로 GeoIP를 조회하고 캐시에 저장한다.
-// 조회 결과를 기다리지 않는다.
-func (g *GeoIPCache) LookupAsync(ip string) {
-	if isPrivateIP(ip) {
-		return
-	}
-
-	g.mu.RLock()
-	_, ok := g.cache[ip]
-	g.mu.RUnlock()
-	if ok {
-		return
-	}
-
-	go func() {
-		info := g.fetchFromAPI(ip)
-		g.mu.Lock()
-		g.cache[ip] = info
-		g.mu.Unlock()
-	}()
-}
-
-type ipAPIResponse struct {
-	Status      string `json:"status"`
-	Country     string `json:"country"`
-	CountryCode string `json:"countryCode"`
-	Org         string `json:"org"`
-}
-
-func (g *GeoIPCache) fetchFromAPI(ip string) GeoInfo {
-	url := fmt.Sprintf("http://ip-api.com/json/%s?fields=status,country,countryCode,org", ip)
-	resp, err := g.client.Get(url)
+func bundledDB() (*maxminddb.Reader, error) {
+	r, err := gzip.NewReader(bytes.NewReader(countries))
 	if err != nil {
-		return GeoInfo{Country: "Unknown", CountryCode: "??"}
+		return nil, err
 	}
-	defer resp.Body.Close()
-
-	var result ipAPIResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || result.Status != "success" {
-		return GeoInfo{Country: "Unknown", CountryCode: "??"}
+	defer r.Close()
+	data, err := io.ReadAll(io.LimitReader(r, 32<<20))
+	if err != nil {
+		return nil, err
 	}
-
-	return GeoInfo{
-		Country:     result.Country,
-		CountryCode: result.CountryCode,
-		Org:         result.Org,
-	}
+	return maxminddb.FromBytes(data)
 }
 
-func isPrivateIP(ipStr string) bool {
-	ip := net.ParseIP(ipStr)
-	if ip == nil {
+type GeoInfo struct{ Country, CountryCode, Org string }
+type GeoIPCache struct {
+	mu      sync.RWMutex
+	db      *maxminddb.Reader
+	trusted []netip.Prefix
+}
+
+func NewGeoIPCache(path string, proxies []string) *GeoIPCache {
+	g := &GeoIPCache{}
+	for _, v := range proxies {
+		if p, e := netip.ParsePrefix(v); e == nil {
+			g.trusted = append(g.trusted, p)
+		}
+	}
+	var e error
+	if path == "" {
+		g.db, e = bundledDB()
+	} else {
+		g.db, e = maxminddb.Open(path)
+	}
+	if e != nil {
+		g.db = nil
+		log.Print("[GeoIP] database unavailable")
+	}
+	return g
+}
+func (g *GeoIPCache) Close() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.db != nil {
+		g.db.Close()
+		g.db = nil
+	}
+}
+func (g *GeoIPCache) Version() int64 {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if g.db == nil {
+		return 0
+	}
+	return time.Unix(int64(g.db.Metadata.BuildEpoch), 0).UnixMilli()
+}
+func (g *GeoIPCache) Trusted(ip string) bool {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
 		return false
 	}
-	privateRanges := []string{
-		"10.0.0.0/8",
-		"172.16.0.0/12",
-		"192.168.0.0/16",
-		"127.0.0.0/8",
-	}
-	for _, cidr := range privateRanges {
-		_, network, _ := net.ParseCIDR(cidr)
-		if network.Contains(ip) {
+	for _, p := range g.trusted {
+		if p.Contains(a) {
 			return true
 		}
 	}
 	return false
+}
+func (g *GeoIPCache) Lookup(ip string) GeoInfo {
+	a := net.ParseIP(ip)
+	unknown := GeoInfo{Country: "Unknown", CountryCode: "??"}
+	if a == nil {
+		return unknown
+	}
+	if a.IsPrivate() || !a.IsGlobalUnicast() {
+		return GeoInfo{Country: "Private", CountryCode: "XX"}
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if g.db == nil {
+		return unknown
+	}
+	var rec struct {
+		Country struct {
+			ISO   string            `maxminddb:"iso_code"`
+			Names map[string]string `maxminddb:"names"`
+		} `maxminddb:"country"`
+		Org string `maxminddb:"autonomous_system_organization"`
+	}
+	if err := g.db.Lookup(a, &rec); err != nil || len(rec.Country.ISO) != 2 {
+		return unknown
+	}
+	return GeoInfo{Country: rec.Country.Names["en"], CountryCode: rec.Country.ISO, Org: rec.Org}
 }

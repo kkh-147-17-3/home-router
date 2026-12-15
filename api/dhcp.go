@@ -3,10 +3,10 @@ package api
 import (
 	"encoding/json"
 	"home-router/internal/config"
-	"log"
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 )
 
 func (s *Server) handleDHCPLeases(w http.ResponseWriter, r *http.Request) {
@@ -64,45 +64,29 @@ func (s *Server) handleDHCPAddStaticLease(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	s.pool.AddStaticLease(req.Name, req.MAC, ip)
-
-	// Sync to config and save
-	s.cfg.Dhcp.StaticLeases = append(s.cfg.Dhcp.StaticLeases, config.StaticLeaseEntry{
-		Name:       req.Name,
-		MacAddress: req.MAC,
-		IP:         req.IP,
-	})
-	if err := s.cfg.Save(); err != nil {
-		log.Printf("[API] 정적 임대 설정 저장 실패: %v", err)
-	}
-
-	writeJSON(w, map[string]string{"status": "ok"})
+	next := s.cfg.Clone()
+	next.Dhcp.StaticLeases = append(next.Dhcp.StaticLeases, config.StaticLeaseEntry{Name: req.Name, MacAddress: req.MAC, IP: req.IP})
+	s.changeStatic(w, next)
 }
-
 func (s *Server) handleDHCPRemoveStaticLease(w http.ResponseWriter, r *http.Request) {
-	if s.pool == nil {
-		http.Error(w, `{"error":"pool not available"}`, http.StatusServiceUnavailable)
+	next := s.cfg.Clone()
+	mac := config.MAC(r.PathValue("mac"))
+	next.Dhcp.StaticLeases = slices.DeleteFunc(next.Dhcp.StaticLeases, func(e config.StaticLeaseEntry) bool { return e.MacAddress == mac })
+	if len(next.Dhcp.StaticLeases) == len(s.cfg.Dhcp.StaticLeases) {
+		http.Error(w, "not found", 404)
 		return
 	}
-
-	mac := r.PathValue("mac")
-	if mac == "" {
-		http.Error(w, `{"error":"mac required"}`, http.StatusBadRequest)
+	s.changeStatic(w, next)
+}
+func (s *Server) changeStatic(w http.ResponseWriter, c *config.Config) {
+	if err := c.Validate(); err != nil {
+		http.Error(w, err.Error(), 400)
 		return
 	}
-
-	s.pool.RemoveStaticLease(mac)
-
-	// Sync to config and save
-	for i, sl := range s.cfg.Dhcp.StaticLeases {
-		if sl.MacAddress == mac {
-			s.cfg.Dhcp.StaticLeases = append(s.cfg.Dhcp.StaticLeases[:i], s.cfg.Dhcp.StaticLeases[i+1:]...)
-			break
-		}
+	if err := s.pool.UpdateStatic(c); err != nil {
+		http.Error(w, err.Error(), 409)
+		return
 	}
-	if err := s.cfg.Save(); err != nil {
-		log.Printf("[API] 정적 임대 설정 저장 실패: %v", err)
-	}
-
+	s.cfg = c
 	writeJSON(w, map[string]string{"status": "ok"})
 }

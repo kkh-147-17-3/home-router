@@ -2,11 +2,18 @@ package dns
 
 import (
 	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"home-router/internal/config"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -19,9 +26,13 @@ type Blocker struct {
 	mu        sync.RWMutex
 
 	TotalDomains int
+	reload       sync.Mutex
+	cachePath    string
+	lastSuccess  time.Time
+	failed       bool
 }
 
-func NewBlocker(sources []string, whitelist []string) *Blocker {
+func NewBlocker(sources []string, whitelist []string, paths ...string) *Blocker {
 	wl := make(map[string]bool, len(whitelist))
 	for _, d := range whitelist {
 		wl[normalizeDomain(d)] = true
@@ -33,10 +44,22 @@ func NewBlocker(sources []string, whitelist []string) *Blocker {
 		sources:   sources,
 	}
 
-	if err := b.Reload(); err != nil {
-		log.Printf("[DNS Blocker] 블록리스트 초기 로드 실패: %v", err)
+	if len(paths) > 0 {
+		key := sha256.Sum256([]byte(strings.Join(sources, "|")))
+		b.cachePath = fmt.Sprintf("%s-%x.json", paths[0], key[:8])
+		if raw, err := os.ReadFile(b.cachePath); err == nil {
+			var d map[string]bool
+			if json.Unmarshal(raw, &d) == nil && len(d) > 0 {
+				b.domains = d
+				b.TotalDomains = len(d)
+				if info, e := os.Stat(b.cachePath); e == nil {
+					b.lastSuccess = info.ModTime()
+				}
+			}
+		}
+	} else {
+		_ = b.Reload()
 	}
-
 	return b
 }
 
@@ -66,44 +89,77 @@ func (b *Blocker) IsBlocked(domain string) bool {
 	return false
 }
 
-func (b *Blocker) Reload() error {
-	domains := make(map[string]bool)
-	var totalErr error
-
+func (b *Blocker) Run(ctx context.Context) {
+	for {
+		delay := 24 * time.Hour
+		if err := b.Reload(); err != nil {
+			log.Print("[DNS] list update failed, keeping previous snapshot")
+			delay = time.Minute
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+	}
+}
+func (b *Blocker) Reload() (err error) {
+	if !b.reload.TryLock() {
+		return errors.New("reload running")
+	}
+	defer b.reload.Unlock()
+	defer func() { b.mu.Lock(); b.failed = err != nil; b.mu.Unlock() }()
+	domains := map[string]bool{}
 	for _, source := range b.sources {
 		var reader io.ReadCloser
-		var err error
-
-		if strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
+		if strings.HasPrefix(source, "https://") || strings.HasPrefix(source, "http://") {
 			reader, err = fetchURL(source)
 		} else {
 			reader, err = os.Open(source)
 		}
 		if err != nil {
-			log.Printf("[DNS Blocker] 소스 로드 실패 (%s): %v", source, err)
-			totalErr = fmt.Errorf("%v; %w", totalErr, err)
-			continue
+			return errors.New("source unavailable")
 		}
-
-		count := parseBlocklist(reader, domains)
+		limit := &io.LimitedReader{R: reader, N: 32 << 20}
+		count := parseBlocklist(limit, domains)
 		reader.Close()
-		log.Printf("[DNS Blocker] 로드 완료: %s (%d개 도메인)", source, count)
+		if count < 1 || limit.N == 0 {
+			return errors.New("invalid or oversized blocklist")
+		}
 	}
-
+	if b.cachePath != "" && len(domains) > 0 {
+		if err = os.MkdirAll(filepath.Dir(b.cachePath), 0700); err != nil {
+			return err
+		}
+		f, e := os.CreateTemp(filepath.Dir(b.cachePath), "blocklist-*")
+		if e != nil {
+			return e
+		}
+		defer os.Remove(f.Name())
+		err = json.NewEncoder(f).Encode(domains)
+		if e = f.Close(); err != nil {
+			return err
+		}
+		if e != nil {
+			return e
+		}
+		if err = os.Rename(f.Name(), b.cachePath); err != nil {
+			return err
+		}
+	}
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.domains = domains
 	b.TotalDomains = len(domains)
-	b.mu.Unlock()
-
-	log.Printf("[DNS Blocker] 총 %d개 도메인 차단 중", len(domains))
-	return totalErr
+	b.lastSuccess = time.Now()
+	return nil
 }
 
 func (b *Blocker) Stats() BlockerStats {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
-	return BlockerStats{
+	return BlockerStats{Failed: b.failed, LastSuccess: b.lastSuccess,
 		TotalDomains: len(b.domains),
 		Sources:      len(b.sources),
 		Whitelist:    len(b.whitelist),
@@ -111,9 +167,11 @@ func (b *Blocker) Stats() BlockerStats {
 }
 
 type BlockerStats struct {
-	TotalDomains int `json:"totalDomains"`
-	Sources      int `json:"sources"`
-	Whitelist    int `json:"whitelist"`
+	Failed       bool      `json:"failed"`
+	LastSuccess  time.Time `json:"lastSuccess"`
+	TotalDomains int       `json:"totalDomains"`
+	Sources      int       `json:"sources"`
+	Whitelist    int       `json:"whitelist"`
 }
 
 // AddWhitelist 는 화이트리스트에 도메인을 추가합니다.
@@ -144,9 +202,16 @@ func (b *Blocker) WhitelistEntries() []string {
 	return result
 }
 
-// BlocklistSources 는 차단 목록 소스 URL을 반환합니다.
+// BlocklistSources omits credentials, paths and query parameters.
 func (b *Blocker) BlocklistSources() []string {
-	return b.sources
+	result := make([]string, len(b.sources))
+	for i, s := range b.sources {
+		result[i] = "local file"
+		if u, err := url.Parse(s); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			result[i] = u.Scheme + "://" + u.Host
+		}
+	}
+	return result
 }
 
 func fetchURL(url string) (io.ReadCloser, error) {
@@ -190,7 +255,7 @@ func parseBlocklist(r io.Reader, domains map[string]bool) int {
 			continue
 		}
 
-		domain = normalizeDomain(domain)
+		domain = config.Domain(domain)
 		if domain == "" || domain == "localhost" {
 			continue
 		}
@@ -199,6 +264,9 @@ func parseBlocklist(r io.Reader, domains map[string]bool) int {
 		count++
 	}
 
+	if scanner.Err() != nil {
+		return -1
+	}
 	return count
 }
 

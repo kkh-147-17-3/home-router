@@ -1,10 +1,14 @@
 package nat
 
 import (
+	"context"
 	"fmt"
-	"log"
+	"home-router/internal/config"
+	"net/netip"
 	"os"
 	"os/exec"
+	"strings"
+	"time"
 )
 
 const chainName = "HOME-ROUTER"
@@ -80,110 +84,68 @@ func Enable(wanIface, lanIface string) error {
 	return nil
 }
 
-type PortForward struct {
-	Name         string
-	Protocol     string
-	ExternalPort int
-	InternalIP   string
-	InternalPort int
-}
-
-func AddPortForward(wanIface string, wanIP string, pf PortForward) error {
-	extPort := fmt.Sprintf("%d", pf.ExternalPort)
-	intPort := fmt.Sprintf("%d", pf.InternalPort)
-	dest := fmt.Sprintf("%s:%d", pf.InternalIP, pf.InternalPort)
-
-	// DNAT: WAN 인터페이스에서 들어오는 외부 트래픽
-	exec.Command("iptables", "-t", "nat", "-D", "PREROUTING",
-		"-i", wanIface, "-p", pf.Protocol, "--dport", extPort,
-		"-j", "DNAT", "--to-destination", dest).Run()
-	err := exec.Command("iptables", "-t", "nat", "-I", "PREROUTING",
-		"-i", wanIface, "-p", pf.Protocol, "--dport", extPort,
-		"-j", "DNAT", "--to-destination", dest).Run()
+func renderRules(c *config.Config, wan, ip string) (string, error) {
+	p, err := netip.ParsePrefix(c.Network.Lan.Subnet)
 	if err != nil {
-		return fmt.Errorf("DNAT 룰 추가 실패 (%s): %w", pf.Name, err)
+		return "", err
 	}
-
-	// Hairpin DNAT: LAN에서 WAN IP로 접근하는 트래픽
-	if wanIP != "" {
-		exec.Command("iptables", "-t", "nat", "-D", "PREROUTING",
-			"-d", wanIP, "-p", pf.Protocol, "--dport", extPort,
-			"-j", "DNAT", "--to-destination", dest).Run()
-		err = exec.Command("iptables", "-t", "nat", "-I", "PREROUTING",
-			"-d", wanIP, "-p", pf.Protocol, "--dport", extPort,
-			"-j", "DNAT", "--to-destination", dest).Run()
-		if err != nil {
-			return fmt.Errorf("Hairpin DNAT 룰 추가 실패 (%s): %w", pf.Name, err)
-		}
-
-		// Hairpin MASQUERADE: 응답이 라우터를 거치도록
-		exec.Command("iptables", "-t", "nat", "-D", "POSTROUTING",
-			"-s", "192.168.1.0/24", "-d", pf.InternalIP,
-			"-p", pf.Protocol, "--dport", intPort,
-			"-j", "MASQUERADE").Run()
-		err = exec.Command("iptables", "-t", "nat", "-A", "POSTROUTING",
-			"-s", "192.168.1.0/24", "-d", pf.InternalIP,
-			"-p", pf.Protocol, "--dport", intPort,
-			"-j", "MASQUERADE").Run()
-		if err != nil {
-			return fmt.Errorf("Hairpin NAT 룰 추가 실패 (%s): %w", pf.Name, err)
+	if ip != "" {
+		if a, e := netip.ParseAddr(ip); e != nil || !a.Is4() {
+			return "", fmt.Errorf("invalid WAN address")
 		}
 	}
+	if wan == "" || strings.ContainsAny(wan, " \t\r\n\"") {
+		return "", fmt.Errorf("invalid interface")
+	}
+	var b strings.Builder
+	b.WriteString("*nat\n:HR-DNAT - [0:0]\n:HR-SNAT - [0:0]\n-F HR-DNAT\n-F HR-SNAT\n")
+	for _, f := range c.PortForwarding {
+		fmt.Fprintf(&b, "-A HR-DNAT -i %s -p %s --dport %d -j DNAT --to-destination %s:%d\n", wan, f.Protocol, f.ExternalPort, f.InternalIP, f.InternalPort)
+		if ip != "" {
+			fmt.Fprintf(&b, "-A HR-DNAT -s %s -d %s -p %s --dport %d -j DNAT --to-destination %s:%d\n", p.Masked(), ip, f.Protocol, f.ExternalPort, f.InternalIP, f.InternalPort)
+			fmt.Fprintf(&b, "-A HR-SNAT -s %s -d %s -p %s --dport %d -m conntrack --ctstate DNAT -j MASQUERADE\n", p.Masked(), f.InternalIP, f.Protocol, f.InternalPort)
+		}
+	}
+	b.WriteString("COMMIT\n*filter\n:HR-SERVICES - [0:0]\n-F HR-SERVICES\n")
+	for _, f := range c.PortForwarding {
+		fmt.Fprintf(&b, "-A HR-SERVICES -i %s -p %s -d %s --dport %d -m conntrack --ctstate DNAT -j ACCEPT\n", wan, f.Protocol, f.InternalIP, f.InternalPort)
+	}
+	b.WriteString("COMMIT\n")
+	return b.String(), nil
+}
 
-	// FORWARD: 포워딩된 트래픽 허용 (커스텀 체인)
-	exec.Command("iptables", "-D", chainName,
-		"-p", pf.Protocol, "-d", pf.InternalIP, "--dport", intPort,
-		"-j", "ACCEPT").Run()
-	err = exec.Command("iptables", "-I", chainName,
-		"-p", pf.Protocol, "-d", pf.InternalIP, "--dport", intPort,
-		"-j", "ACCEPT").Run()
+// Apply replaces only router-owned chains. A complete table is committed at once.
+// The caller restores the previous snapshot on a failure between tables.
+func Apply(c *config.Config, wan, ip string) error {
+	rules, err := renderRules(c, wan, ip)
 	if err != nil {
-		return fmt.Errorf("FORWARD 룰 추가 실패 (%s): %w", pf.Name, err)
+		return err
 	}
-
-	log.Printf("포트포워딩 설정 완료: %s (%s:%s → %s)", pf.Name, pf.Protocol, extPort, dest)
-	return nil
-}
-
-func RemovePortForward(wanIface string, wanIP string, pf PortForward) {
-	extPort := fmt.Sprintf("%d", pf.ExternalPort)
-	intPort := fmt.Sprintf("%d", pf.InternalPort)
-	dest := fmt.Sprintf("%s:%d", pf.InternalIP, pf.InternalPort)
-
-	exec.Command("iptables", "-t", "nat", "-D", "PREROUTING",
-		"-i", wanIface, "-p", pf.Protocol, "--dport", extPort,
-		"-j", "DNAT", "--to-destination", dest).Run()
-	if wanIP != "" {
-		exec.Command("iptables", "-t", "nat", "-D", "PREROUTING",
-			"-d", wanIP, "-p", pf.Protocol, "--dport", extPort,
-			"-j", "DNAT", "--to-destination", dest).Run()
-		exec.Command("iptables", "-t", "nat", "-D", "POSTROUTING",
-			"-s", "192.168.1.0/24", "-d", pf.InternalIP,
-			"-p", pf.Protocol, "--dport", intPort,
-			"-j", "MASQUERADE").Run()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, test := range []bool{true, false} {
+		args := []string{"--wait", "3", "--noflush"}
+		if test {
+			args = append(args, "--test")
+		}
+		cmd := exec.CommandContext(ctx, "iptables-restore", args...)
+		cmd.Stdin = strings.NewReader(rules)
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("apply firewall rules: %w", err)
+		}
 	}
-	exec.Command("iptables", "-D", chainName,
-		"-p", pf.Protocol, "-d", pf.InternalIP, "--dport", intPort,
-		"-j", "ACCEPT").Run()
-}
-
-func Disable(wanIface, lanIface string) error {
-	// 커스텀 체인 정리
-	exec.Command("iptables", "-D", "FORWARD", "-j", chainName).Run()
-	exec.Command("iptables", "-F", chainName).Run()
-	exec.Command("iptables", "-X", chainName).Run()
-
-	// MASQUERADE 제거
-	exec.Command("iptables", "-t", "nat", "-D", "POSTROUTING",
-		"-o", wanIface, "-j", "MASQUERADE").Run()
-
-	// INPUT 제거
-	exec.Command("iptables", "-D", "INPUT", "-i", lanIface, "-j", "ACCEPT").Run()
-
-	// MSS Clamping 제거
-	exec.Command("iptables", "-t", "mangle", "-D", "FORWARD",
-		"-p", "tcp", "--tcp-flags", "SYN,RST", "SYN",
-		"-j", "TCPMSS", "--clamp-mss-to-pmtu").Run()
-
+	for _, j := range [][3]string{{"filter", chainName, "HR-SERVICES"}, {"nat", "POSTROUTING", "HR-SNAT"}, {"nat", "PREROUTING", "HR-DNAT"}} {
+		run := func(op string) error {
+			return exec.CommandContext(ctx, "iptables", "-w", "2", "-t", j[0], op, j[1], "-j", j[2]).Run()
+		}
+		if run("-C") != nil {
+			if err := run("-I"); err != nil {
+				return err
+			}
+		}
+		if err := run("-C"); err != nil {
+			return err
+		}
+	}
 	return nil
 }

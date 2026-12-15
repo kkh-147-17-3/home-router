@@ -8,10 +8,15 @@ export default function LogsPage() {
   const [tab, setTab] = useState('logs')
 
   return (
-    <Tabs activeKey={tab} onChange={setTab} items={[
-      { key: 'logs', label: 'Service Logs', children: <LogViewer /> },
-      { key: 'live', label: 'Live Stream', children: <LiveLogStream /> },
-      { key: 'dns-live', label: 'DNS Live Query', children: <LiveDNSStream /> },
-    ]} />
+    <Tabs
+      destroyOnHidden
+      activeKey={tab}
+      onChange={setTab}
+      items={[
+        { key: 'logs', label: 'Service Logs', children: <LogViewer /> },
+        { key: 'live', label: 'Live Stream', children: <LiveLogStream /> },
+        { key: 'dns-live', label: 'DNS Live Query', children: <LiveDNSStream /> },
+      ]}
+    />
   )
 }

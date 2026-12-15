@@ -1,6 +1,8 @@
 package dns
 
 import (
+	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,6 +13,7 @@ import (
 type cacheEntry struct {
 	msg       *dns.Msg
 	expiresAt time.Time
+	storedAt  time.Time
 }
 
 type Cache struct {
@@ -50,7 +53,17 @@ func (c *Cache) Get(name string, qtype uint16) *dns.Msg {
 	}
 
 	c.hits.Add(1)
-	return entry.msg.Copy()
+	m := entry.msg.Copy()
+	elapsed := uint32(time.Since(entry.storedAt) / time.Second)
+	for _, set := range [][]dns.RR{m.Answer, m.Ns, m.Extra} {
+		for _, rr := range set {
+			h := rr.Header()
+			if h.Rrtype != dns.TypeOPT {
+				h.Ttl -= min(h.Ttl, elapsed)
+			}
+		}
+	}
+	return m
 }
 
 // GetStale 는 만료된 캐시 엔트리도 반환한다. 업스트림 실패 시 fallback 용도.
@@ -66,7 +79,7 @@ func (c *Cache) GetStale(name string, qtype uint16, maxStale time.Duration) *dns
 		return nil
 	}
 
-	if time.Now().After(entry.expiresAt.Add(maxStale)) {
+	if entry.msg.Rcode != dns.RcodeSuccess || len(entry.msg.Answer) == 0 || time.Now().After(entry.expiresAt.Add(maxStale)) {
 		return nil
 	}
 
@@ -78,16 +91,31 @@ func (c *Cache) GetStale(name string, qtype uint16, maxStale time.Duration) *dns
 	for _, rr := range msg.Ns {
 		rr.Header().Ttl = 30
 	}
+	msg.Extra = nil
 	return msg
 }
 
 func (c *Cache) Put(name string, qtype uint16, msg *dns.Msg) {
-	if msg == nil {
+	if msg == nil || msg.Truncated {
 		return
 	}
 
 	// 응답의 최소 TTL을 캐시 TTL로 사용
 	ttl := minTTL(msg)
+	if msg.Rcode != dns.RcodeSuccess && msg.Rcode != dns.RcodeNameError {
+		ttl = 5
+	} else if len(msg.Answer) == 0 || msg.Rcode == dns.RcodeNameError {
+		found := false
+		for _, rr := range msg.Ns {
+			if soa, ok := rr.(*dns.SOA); ok {
+				found = true
+				ttl = min(ttl, soa.Minttl)
+			}
+		}
+		if !found {
+			return
+		}
+	}
 	if ttl == 0 {
 		return
 	}
@@ -108,7 +136,7 @@ func (c *Cache) Put(name string, qtype uint16, msg *dns.Msg) {
 	}
 
 	c.entries[key] = cacheEntry{
-		msg:       msg.Copy(),
+		msg: msg.Copy(), storedAt: time.Now(),
 		expiresAt: time.Now().Add(time.Duration(ttl) * time.Second),
 	}
 }
@@ -144,7 +172,7 @@ type CacheStats struct {
 }
 
 func cacheKey(name string, qtype uint16) string {
-	return name + "|" + dns.TypeToString[qtype]
+	return fmt.Sprintf("%s|%d", strings.ToLower(name), qtype)
 }
 
 func minTTL(msg *dns.Msg) uint32 {

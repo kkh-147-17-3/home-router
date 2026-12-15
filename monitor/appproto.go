@@ -26,9 +26,9 @@ func parsePacket(data []byte) (l4Packet, bool) {
 
 	version := data[0] >> 4
 	var (
-		l4         []byte
-		protoNum   byte
-		src, dst   net.IP
+		l4       []byte
+		protoNum byte
+		src, dst net.IP
 	)
 
 	switch version {
@@ -89,7 +89,7 @@ var httpMethods = []string{"GET ", "POST ", "PUT ", "DELETE ", "HEAD ", "OPTIONS
 // HTTP request.
 type httpRequestInfo struct {
 	Host     string // Host header
-	URL      string // "METHOD path"
+	URL      string // method only, paths can contain secrets
 	ClientIP string // real client IP from a proxy header (CF-Connecting-IP / X-Forwarded-For), if any
 }
 
@@ -128,7 +128,7 @@ func parseHTTPRequest(payload []byte) (httpRequestInfo, bool) {
 		return httpRequestInfo{}, false
 	}
 
-	info := httpRequestInfo{URL: parts[0] + " " + parts[1]}
+	info := httpRequestInfo{URL: parts[0]}
 
 	// Scan headers (case-insensitive). CF-Connecting-IP wins over X-Forwarded-For.
 	var xff string

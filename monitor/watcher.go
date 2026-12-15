@@ -17,6 +17,7 @@ const logPrefix = "HOME-ROUTER-WAN: "
 var (
 	srcRe   = regexp.MustCompile(`SRC=(\S+)`)
 	dstRe   = regexp.MustCompile(`DST=(\S+)`)
+	sptRe   = regexp.MustCompile(`SPT=(\d+)`)
 	dptRe   = regexp.MustCompile(`DPT=(\d+)`)
 	protoRe = regexp.MustCompile(`PROTO=(\S+)`)
 )
@@ -39,13 +40,12 @@ func NewWatcher(ctx context.Context, wanIface string, accessLog *AccessLog, geoC
 		cancel:    cancel,
 	}
 
-	w.addLogRules()
 	go w.watchLogs(ctx)
 
 	return w
 }
 
-func (w *Watcher) addLogRules() {
+func (w *Watcher) addLogRules() bool {
 	// Remove existing rules first (idempotent)
 	exec.Command("iptables", "-D", "INPUT", "-i", w.wanIface,
 		"-m", "state", "--state", "NEW",
@@ -59,12 +59,15 @@ func (w *Watcher) addLogRules() {
 		"-m", "state", "--state", "NEW",
 		"-j", "LOG", "--log-prefix", logPrefix).Run(); err != nil {
 		log.Printf("[Monitor] INPUT LOG 룰 추가 실패: %v", err)
+		return false
 	}
 	if err := exec.Command("iptables", "-I", "FORWARD", "-i", w.wanIface,
 		"-m", "state", "--state", "NEW",
 		"-j", "LOG", "--log-prefix", logPrefix).Run(); err != nil {
 		log.Printf("[Monitor] FORWARD LOG 룰 추가 실패: %v", err)
+		return false
 	}
+	return true
 }
 
 func (w *Watcher) removeLogRules() {
@@ -78,24 +81,30 @@ func (w *Watcher) removeLogRules() {
 
 func (w *Watcher) watchLogs(ctx context.Context) {
 	defer w.removeLogRules()
-
-	for {
-		if err := w.runJournalctl(ctx); err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			log.Printf("[Monitor] journalctl 종료, 재시작 대기: %v", err)
-			select {
-			case <-time.After(3 * time.Second):
-			case <-ctx.Done():
-				return
-			}
+	for ctx.Err() == nil && !w.addLogRules() {
+		w.removeLogRules()
+		select {
+		case <-time.After(5 * time.Second):
+		case <-ctx.Done():
+			return
+		}
+	}
+	for ctx.Err() == nil {
+		err := w.runJournalctl(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		log.Printf("[Monitor] journalctl stopped (%v), retrying", err)
+		select {
+		case <-time.After(3 * time.Second):
+		case <-ctx.Done():
+			return
 		}
 	}
 }
 
 func (w *Watcher) runJournalctl(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, "journalctl", "-k", "-f",
+	cmd := exec.CommandContext(ctx, "journalctl", "-k", "-f", "-n", "0",
 		"--grep", logPrefix, "--no-pager", "-o", "short-unix")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -106,6 +115,8 @@ func (w *Watcher) runJournalctl(ctx context.Context) error {
 		return fmt.Errorf("journalctl start: %w", err)
 	}
 
+	w.accessLog.running.Store(true)
+	defer w.accessLog.running.Store(false)
 	scanner := bufio.NewScanner(stdout)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -119,6 +130,9 @@ func (w *Watcher) runJournalctl(ctx context.Context) error {
 		}
 	}
 
+	if scanner.Err() != nil {
+		_ = cmd.Process.Kill()
+	}
 	return cmd.Wait()
 }
 
@@ -146,17 +160,27 @@ func parseLine(line string) (AccessEntry, bool) {
 		destPort, _ = strconv.Atoi(dptMatch[1])
 	}
 
-	action := "DROP"
+	ts := time.Now()
+	if fields := strings.Fields(line); len(fields) > 0 {
+		if v, e := strconv.ParseFloat(fields[0], 64); e == nil {
+			ts = time.Unix(0, int64(v*1e9))
+		}
+	}
+	port := 0
+	if m := sptRe.FindStringSubmatch(line); len(m) > 1 {
+		port, _ = strconv.Atoi(m[1])
+	}
+	action := "UNKNOWN"
 	reason := "WAN inbound"
 
 	return AccessEntry{
-		Timestamp: time.Now(),
-		SourceIP:  srcMatch[1],
-		DestIP:    destIP,
-		DestPort:  destPort,
-		Protocol:  strings.ToLower(protoMatch[1]),
-		Action:    action,
-		Reason:    reason,
+		Timestamp: ts, SourcePort: port, Kind: "wan",
+		SourceIP: srcMatch[1],
+		DestIP:   destIP,
+		DestPort: destPort,
+		Protocol: strings.ToLower(protoMatch[1]),
+		Action:   action,
+		Reason:   reason,
 	}, true
 }
 

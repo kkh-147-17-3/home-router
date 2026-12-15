@@ -9,9 +9,9 @@ import (
 // from src:sport to dst:dport, as NFLOG would deliver it (starting at L3).
 func ipv4TCP(srcPort, dstPort int, payload []byte) []byte {
 	ip := make([]byte, 20)
-	ip[0] = 0x45 // version 4, IHL 5
-	ip[9] = 6    // TCP
-	copy(ip[12:16], []byte{203, 0, 113, 7}) // src 203.0.113.7
+	ip[0] = 0x45                             // version 4, IHL 5
+	ip[9] = 6                                // TCP
+	copy(ip[12:16], []byte{203, 0, 113, 7})  // src 203.0.113.7
 	copy(ip[16:20], []byte{192, 168, 1, 50}) // dst 192.168.1.50
 
 	tcp := make([]byte, 20)
@@ -37,11 +37,11 @@ func clientHello(sni string) []byte {
 	// extensions block: total_len(2) + ext
 	exts := append(lenU16(len(ext)), ext...)
 
-	body := []byte{0x03, 0x03}              // client_version
-	body = append(body, make([]byte, 32)...) // random
-	body = append(body, 0x00)                // session_id len 0
+	body := []byte{0x03, 0x03}                  // client_version
+	body = append(body, make([]byte, 32)...)    // random
+	body = append(body, 0x00)                   // session_id len 0
 	body = append(body, 0x00, 0x02, 0x00, 0x2f) // cipher_suites len 2 + one suite
-	body = append(body, 0x01, 0x00)          // compression len 1 + null
+	body = append(body, 0x01, 0x00)             // compression len 1 + null
 	body = append(body, exts...)
 
 	// handshake: type(0x01) + len(3) + body
@@ -83,7 +83,7 @@ func TestParsePacketHTTP(t *testing.T) {
 	if info.Host != "nas.example.com" {
 		t.Errorf("host = %q, want nas.example.com", info.Host)
 	}
-	if info.URL != "GET /admin/index.html?x=1" {
+	if info.URL != "GET" {
 		t.Errorf("url = %q", info.URL)
 	}
 }

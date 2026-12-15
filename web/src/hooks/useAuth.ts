@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
-import { login as apiLogin, checkAuth } from '../api/client'
+import { login as apiLogin, checkAuth, logout as apiLogout } from '../api/client'
 
 export interface AuthState {
   authenticated: boolean
@@ -19,9 +19,6 @@ export function useAuth(): AuthState {
     checkAuth()
       .then((res) => {
         setAuthenticated(res.authenticated)
-        if (res.auth_disabled) {
-          localStorage.setItem('auth_disabled', 'true')
-        }
       })
       .catch(() => setAuthenticated(false))
       .finally(() => setLoading(false))
@@ -34,7 +31,8 @@ export function useAuth(): AuthState {
       await apiLogin(password)
       setAuthenticated(true)
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Login failed'
+      const msg =
+        (e as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Login failed'
       setError(msg)
       throw e
     } finally {
@@ -42,9 +40,8 @@ export function useAuth(): AuthState {
     }
   }, [])
 
-  const logout = useCallback(() => {
-    document.cookie = 'session=; Max-Age=0; path=/'
-    localStorage.removeItem('auth_disabled')
+  const logout = useCallback(async () => {
+    await apiLogout()
     setAuthenticated(false)
   }, [])
 

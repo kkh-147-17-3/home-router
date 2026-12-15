@@ -40,9 +40,9 @@ export default function DDNSPage() {
         provider: status.provider || 'cloudflare',
         domain: status.domain,
         token: '',
-        zoneId: '',
-        recordId: '',
-        proxied: false,
+        zoneId: status.zoneId,
+        recordId: status.recordId,
+        proxied: status.proxied,
         updateUrl: '',
       })
       setProvider(status.provider || 'cloudflare')
@@ -52,15 +52,23 @@ export default function DDNSPage() {
 
   return (
     <div className="space-y-4">
-      <Card title="DDNS Status" extra={
-        <Space>
-          <Button icon={<CloudSyncOutlined />} onClick={handleManualUpdate}
-            disabled={!status?.enabled}>
-            Manual Update
-          </Button>
-          <Button icon={<ReloadOutlined />} onClick={refresh}>Refresh</Button>
-        </Space>
-      }>
+      <Card
+        title="DDNS Status"
+        extra={
+          <Space>
+            <Button
+              icon={<CloudSyncOutlined />}
+              onClick={handleManualUpdate}
+              disabled={!status?.enabled}
+            >
+              Manual Update
+            </Button>
+            <Button icon={<ReloadOutlined />} onClick={refresh}>
+              Refresh
+            </Button>
+          </Space>
+        }
+      >
         {status && (
           <Descriptions column={1} bordered size="small">
             <Descriptions.Item label="Status">
@@ -71,25 +79,44 @@ export default function DDNSPage() {
             <Descriptions.Item label="Provider">{status.provider || '-'}</Descriptions.Item>
             <Descriptions.Item label="Domain">{status.domain || '-'}</Descriptions.Item>
             <Descriptions.Item label="Current IP">{status.lastIp || '-'}</Descriptions.Item>
-            <Descriptions.Item label="Last Update">
+            <Descriptions.Item label="Last Attempt">
               {status.lastUpdate && status.lastUpdate !== '0001-01-01T00:00:00Z'
-                ? new Date(status.lastUpdate).toLocaleString() : '-'}
+                ? new Date(status.lastUpdate).toLocaleString()
+                : '-'}
+            </Descriptions.Item>
+            <Descriptions.Item label="Last Success">
+              {status.lastSuccessIp
+                ? status.lastSuccessIp + ' · ' + new Date(status.lastSuccess!).toLocaleString()
+                : '—'}
             </Descriptions.Item>
             <Descriptions.Item label="Last Error">
-              {status.lastError
-                ? <Tag color="red">{status.lastError}</Tag>
-                : <Tag color="green">None</Tag>}
+              {status.lastError ? (
+                <Tag color="red">{status.lastError}</Tag>
+              ) : (
+                <Tag color="green">None</Tag>
+              )}
             </Descriptions.Item>
           </Descriptions>
         )}
       </Card>
 
-      <Card title="DDNS Configuration" extra={
-        !editing && <Button type="primary" onClick={startEditing}>Edit</Button>
-      }>
+      <Card
+        title="DDNS Configuration"
+        extra={
+          !editing && (
+            <Button type="primary" onClick={startEditing}>
+              Edit
+            </Button>
+          )
+        }
+      >
         {editing ? (
-          <Form form={form} layout="vertical" onFinish={handleSaveConfig}
-            initialValues={{ enabled: false, provider: 'cloudflare', proxied: false }}>
+          <Form
+            form={form}
+            layout="vertical"
+            onFinish={handleSaveConfig}
+            initialValues={{ enabled: false, provider: 'cloudflare', proxied: false }}
+          >
             <Form.Item name="enabled" label="Enabled" valuePropName="checked">
               <Switch />
             </Form.Item>
@@ -120,13 +147,18 @@ export default function DDNSPage() {
               </>
             )}
             {provider === 'custom' && (
-              <Form.Item name="updateUrl" label="Update URL"
-                help="Use {{ip}}, {{domain}}, {{token}} as placeholders">
+              <Form.Item
+                name="updateUrl"
+                label="Update URL"
+                help="Leave blank to keep the current URL. Use {{ip}}, {{domain}}, {{token}} as placeholders"
+              >
                 <Input placeholder="https://provider.example/update?ip={{ip}}&domain={{domain}}" />
               </Form.Item>
             )}
             <Space>
-              <Button type="primary" htmlType="submit">Save</Button>
+              <Button type="primary" htmlType="submit">
+                Save
+              </Button>
               <Button onClick={() => setEditing(false)}>Cancel</Button>
             </Space>
           </Form>

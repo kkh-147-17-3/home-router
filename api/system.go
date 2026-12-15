@@ -16,16 +16,19 @@ func (s *Server) handleSystemUptime(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{
 		"uptimeSeconds": int(uptime.Seconds()),
 		"startTime":     s.startTime.Format(time.RFC3339),
-		"uptime":         uptime.String(),
+		"uptime":        uptime.String(),
 	})
 }
 
 func (s *Server) handleSystemConfig(w http.ResponseWriter, r *http.Request) {
-	// 민감 정보 제거 후 YAML로 반환
-	cfgCopy := *s.cfg
-	cfgCopy.Web.PasswordHash = "***"
-
-	data, err := yaml.Marshal(cfgCopy)
+	c := s.cfg
+	data, err := yaml.Marshal(map[string]any{
+		"network": c.Network, "dhcp": c.Dhcp, "port_forwarding": c.PortForwarding,
+		"dns":     map[string]any{"enabled": c.Dns.Enabled, "listen": c.Dns.Listen, "upstream": c.Dns.Upstream, "whitelist": c.Dns.Whitelist, "blocklist_count": len(c.Dns.Blocklists)},
+		"web":     map[string]any{"enabled": c.Web.Enabled, "listen": c.Web.Listen, "tls": true},
+		"ddns":    map[string]any{"enabled": c.Ddns.Enabled, "provider": c.Ddns.Provider, "domain": c.Ddns.Domain, "token_configured": c.Ddns.Token != ""},
+		"monitor": c.Monitor,
+	})
 	if err != nil {
 		http.Error(w, `{"error":"failed to marshal config"}`, http.StatusInternalServerError)
 		return
@@ -81,6 +84,10 @@ func (s *Server) handleSystemLogs(w http.ResponseWriter, r *http.Request) {
 	output, err := cmd.Output()
 	if err != nil {
 		// journalctl은 결과가 없어도 exit code 1을 반환할 수 있음
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 || len(exit.Stderr) > 0 {
+			http.Error(w, "journal unavailable", 503)
+			return
+		}
 		if len(output) == 0 {
 			writeJSON(w, []logEntry{})
 			return

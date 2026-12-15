@@ -1,7 +1,9 @@
 package monitor
 
 import (
+	"context"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -9,46 +11,53 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ConnEntry represents a single conntrack connection.
 type ConnEntry struct {
-	Protocol  string `json:"protocol"`
-	State     string `json:"state"`
-	SrcIP     string `json:"srcIp"`
-	DstIP     string `json:"dstIp"`
-	DstDomain string `json:"dstDomain,omitempty"`
-	DstOrg    string `json:"dstOrg,omitempty"`
-	SrcPort   int    `json:"srcPort"`
-	DstPort   int    `json:"dstPort"`
-	BytesSent int64  `json:"bytesSent"`
-	BytesRecv int64  `json:"bytesRecv"`
+	PacketsSent  int64  `json:"packetsSent"`
+	PacketsRecv  int64  `json:"packetsRecv"`
+	BytesMissing bool   `json:"bytesMissing"`
+	Protocol     string `json:"protocol"`
+	State        string `json:"state"`
+	SrcIP        string `json:"srcIp"`
+	DstIP        string `json:"dstIp"`
+	DstDomain    string `json:"dstDomain,omitempty"`
+	DstOrg       string `json:"dstOrg,omitempty"`
+	SrcPort      int    `json:"srcPort"`
+	DstPort      int    `json:"dstPort"`
+	BytesSent    int64  `json:"bytesSent"`
+	BytesRecv    int64  `json:"bytesRecv"`
 }
 
 // HostTraffic aggregates traffic per internal host.
 type HostTraffic struct {
-	IP          string         `json:"ip"`
-	Hostname    string         `json:"hostname,omitempty"`
-	BytesSent   int64          `json:"bytesSent"`
-	BytesRecv   int64          `json:"bytesRecv"`
-	Connections int            `json:"connections"`
-	TopDests    []EndpointStat `json:"topDestinations"`
+	BytesMissing bool           `json:"bytesMissing"`
+	IP           string         `json:"ip"`
+	Hostname     string         `json:"hostname,omitempty"`
+	BytesSent    int64          `json:"bytesSent"`
+	BytesRecv    int64          `json:"bytesRecv"`
+	Connections  int            `json:"connections"`
+	TopDests     []EndpointStat `json:"topDestinations"`
 }
 
 // EndpointStat aggregates traffic to a single destination.
 type EndpointStat struct {
-	IP          string `json:"ip"`
-	Domain      string `json:"domain,omitempty"`
-	Org         string `json:"org,omitempty"`
-	Port        int    `json:"port"`
-	Protocol    string `json:"protocol"`
-	BytesSent   int64  `json:"bytesSent"`
-	BytesRecv   int64  `json:"bytesRecv"`
-	Connections int    `json:"connections"`
+	BytesMissing bool   `json:"bytesMissing"`
+	IP           string `json:"ip"`
+	Domain       string `json:"domain,omitempty"`
+	Org          string `json:"org,omitempty"`
+	Port         int    `json:"port"`
+	Protocol     string `json:"protocol"`
+	BytesSent    int64  `json:"bytesSent"`
+	BytesRecv    int64  `json:"bytesRecv"`
+	Connections  int    `json:"connections"`
 }
 
 // TrafficSummary is the top-level traffic overview.
 type TrafficSummary struct {
+	BytesMissing    bool           `json:"bytesMissing"`
 	TotalSent       int64          `json:"totalSent"`
 	TotalRecv       int64          `json:"totalRecv"`
 	TotalConns      int            `json:"totalConnections"`
@@ -61,7 +70,9 @@ var stateRe = regexp.MustCompile(`\b(ESTABLISHED|TIME_WAIT|CLOSE_WAIT|SYN_SENT|S
 // EnableConntrackAcct enables byte/packet counters in conntrack.
 // Should be called once at startup (requires root).
 func EnableConntrackAcct() {
-	os.WriteFile("/proc/sys/net/netfilter/nf_conntrack_acct", []byte("1"), 0644)
+	if err := os.WriteFile("/proc/sys/net/netfilter/nf_conntrack_acct", []byte("1"), 0644); err != nil {
+		log.Print("[monitor] byte counters unavailable")
+	}
 }
 
 // ReadConntrack reads conntrack entries from proc or falls back to conntrack CLI.
@@ -94,7 +105,9 @@ func readConntrackLines() ([]string, error) {
 	}
 
 	// Fallback: conntrack -L
-	out, err := exec.Command("conntrack", "-L", "-o", "extended").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "conntrack", "-L", "-o", "extended").Output()
 	if err != nil {
 		// Last resort: read from /proc/net/ip_conntrack (older kernels)
 		data, err2 := os.ReadFile("/proc/net/ip_conntrack")
@@ -185,17 +198,13 @@ func parseConnLine(line string, lanNet *net.IPNet) (ConnEntry, bool) {
 		bytesRecv, _ = strconv.ParseInt(bytesVals[1], 10, 64)
 	}
 
-	// If no byte counters (acct disabled), estimate from packets
-	if bytesSent == 0 && bytesRecv == 0 && len(packetsVals) >= 2 {
-		pktSent, _ := strconv.ParseInt(packetsVals[0], 10, 64)
-		pktRecv, _ := strconv.ParseInt(packetsVals[1], 10, 64)
-		// Use packet counts as fallback indicator
-		bytesSent = pktSent
-		bytesRecv = pktRecv
+	var sentPackets, recvPackets int64
+	if len(packetsVals) >= 2 {
+		sentPackets, _ = strconv.ParseInt(packetsVals[0], 10, 64)
+		recvPackets, _ = strconv.ParseInt(packetsVals[1], 10, 64)
 	}
-
 	return ConnEntry{
-		Protocol:  proto,
+		PacketsSent: sentPackets, PacketsRecv: recvPackets, BytesMissing: len(bytesVals) < 2, Protocol: proto,
 		State:     state,
 		SrcIP:     srcIP,
 		DstIP:     dstIP,
@@ -213,6 +222,7 @@ func BuildTrafficSummary(entries []ConnEntry, hostnames map[string]string) Traff
 	hostDestMap := make(map[string]map[string]*EndpointStat)
 	globalDestMap := make(map[string]*EndpointStat)
 
+	var missing bool
 	var totalSent, totalRecv int64
 
 	for _, e := range entries {
@@ -225,6 +235,8 @@ func BuildTrafficSummary(entries []ConnEntry, hostnames map[string]string) Traff
 			hostMap[e.SrcIP] = ht
 			hostDestMap[e.SrcIP] = make(map[string]*EndpointStat)
 		}
+		missing = missing || e.BytesMissing
+		ht.BytesMissing = ht.BytesMissing || e.BytesMissing
 		ht.BytesSent += e.BytesSent
 		ht.BytesRecv += e.BytesRecv
 		ht.Connections++
@@ -236,6 +248,7 @@ func BuildTrafficSummary(entries []ConnEntry, hostnames map[string]string) Traff
 			ds = &EndpointStat{IP: e.DstIP, Port: e.DstPort, Protocol: e.Protocol}
 			hostDestMap[e.SrcIP][destKey] = ds
 		}
+		ds.BytesMissing = ds.BytesMissing || e.BytesMissing
 		ds.BytesSent += e.BytesSent
 		ds.BytesRecv += e.BytesRecv
 		ds.Connections++
@@ -245,6 +258,7 @@ func BuildTrafficSummary(entries []ConnEntry, hostnames map[string]string) Traff
 			gds = &EndpointStat{IP: e.DstIP, Port: e.DstPort, Protocol: e.Protocol}
 			globalDestMap[destKey] = gds
 		}
+		gds.BytesMissing = gds.BytesMissing || e.BytesMissing
 		gds.BytesSent += e.BytesSent
 		gds.BytesRecv += e.BytesRecv
 		gds.Connections++
@@ -262,7 +276,7 @@ func BuildTrafficSummary(entries []ConnEntry, hostnames map[string]string) Traff
 	topDests := sortEndpoints(globalDestMap, 20)
 
 	return TrafficSummary{
-		TotalSent:       totalSent,
+		BytesMissing: missing, TotalSent: totalSent,
 		TotalRecv:       totalRecv,
 		TotalConns:      len(entries),
 		Hosts:           hosts,

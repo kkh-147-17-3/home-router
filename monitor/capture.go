@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/netip"
 	"os/exec"
 	"strconv"
 	"sync"
@@ -17,6 +18,7 @@ const nflogGroup = 100
 
 // CaptureTarget identifies one port-forwarded internal service to inspect.
 type CaptureTarget struct {
+	Name         string
 	InternalIP   string
 	InternalPort int
 	Protocol     string // "tcp" (only tcp is inspected)
@@ -33,6 +35,7 @@ type Capture struct {
 
 	flows  map[string]time.Time // dedupe key -> last seen; one entry per inbound flow
 	flowMu sync.Mutex
+	done   chan struct{}
 }
 
 // NewCapture installs NFLOG rules for the given targets and starts reading.
@@ -41,7 +44,7 @@ func NewCapture(ctx context.Context, wanIface string, forwards []CaptureTarget, 
 		wanIface:  wanIface,
 		accessLog: accessLog,
 		geoCache:  geoCache,
-		flows:     make(map[string]time.Time),
+		done:      make(chan struct{}), flows: make(map[string]time.Time),
 	}
 	for _, f := range forwards {
 		if f.Protocol == "tcp" {
@@ -51,10 +54,15 @@ func NewCapture(ctx context.Context, wanIface string, forwards []CaptureTarget, 
 
 	if len(c.targets) == 0 {
 		log.Println("[Capture] 검사할 TCP 포트포워딩이 없어 비활성화")
+		close(c.done)
 		return c
 	}
 
-	c.addRules()
+	if !c.addRules() {
+		c.removeRules()
+		close(c.done)
+		return c
+	}
 	go c.run(ctx)
 	return c
 }
@@ -80,15 +88,17 @@ func (c *Capture) ruleSpec(t CaptureTarget) []string {
 	}
 }
 
-func (c *Capture) addRules() {
+func (c *Capture) addRules() bool {
 	for _, t := range c.targets {
 		spec := c.ruleSpec(t)
 		// Remove first (idempotent), then insert at the top of mangle FORWARD.
 		exec.Command("iptables", rebuild("-D", spec)...).Run()
 		if err := exec.Command("iptables", rebuild("-I", spec)...).Run(); err != nil {
 			log.Printf("[Capture] NFLOG 룰 추가 실패 (%s:%d): %v", t.InternalIP, t.InternalPort, err)
+			return false
 		}
 	}
+	return true
 }
 
 func (c *Capture) removeRules() {
@@ -107,6 +117,7 @@ func rebuild(verb string, spec []string) []string {
 }
 
 func (c *Capture) run(ctx context.Context) {
+	defer close(c.done)
 	defer c.removeRules()
 
 	for {
@@ -154,6 +165,8 @@ func (c *Capture) readOnce(ctx context.Context) error {
 		return fmt.Errorf("nflog register: %w", err)
 	}
 
+	c.accessLog.inspection.Store(true)
+	defer c.accessLog.inspection.Store(false)
 	<-ctx.Done()
 	return ctx.Err()
 }
@@ -184,13 +197,23 @@ func (c *Capture) handlePayload(data []byte) {
 	sourceIP := pkt.SrcIP
 	viaProxy := ""
 	reason := "inbound request"
-	if clientIP != "" && clientIP != pkt.SrcIP {
+	if addr, e := netip.ParseAddr(clientIP); e == nil && addr.IsGlobalUnicast() && !addr.IsPrivate() && c.geoCache != nil && c.geoCache.Trusted(pkt.SrcIP) && clientIP != pkt.SrcIP {
 		sourceIP = clientIP
 		viaProxy = pkt.SrcIP
 		reason = "inbound via proxy"
 	}
 
-	entry := AccessEntry{
+	service := ""
+	for _, t := range c.targets {
+		if t.InternalIP == pkt.DstIP && t.InternalPort == pkt.DstPort {
+			if service != "" {
+				service = ""
+				break
+			}
+			service = t.Name
+		}
+	}
+	entry := AccessEntry{Kind: "request", PeerIP: pkt.SrcIP, SourcePort: pkt.SrcPort, Service: service,
 		Timestamp: time.Now(),
 		SourceIP:  sourceIP,
 		DestIP:    pkt.DstIP,
@@ -199,7 +222,7 @@ func (c *Capture) handlePayload(data []byte) {
 		Host:      host,
 		URL:       url,
 		ViaProxy:  viaProxy,
-		Action:    "FORWARD",
+		Action:    "UNKNOWN",
 		Reason:    reason,
 	}
 	if c.geoCache != nil {
@@ -235,3 +258,5 @@ func (c *Capture) markFlow(key string) bool {
 	}
 	return true
 }
+
+func (c *Capture) Wait() { <-c.done }

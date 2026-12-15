@@ -1,0 +1,16 @@
+[Unit]
+Description=Home Router
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/etc/home-router
+StateDirectory=home-router
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/bin/home-router -config /etc/home-router/config.yml
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

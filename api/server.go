@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
 	"home-router/ddns"
 	"home-router/dhcp"
 	hdns "home-router/dns"
 	"home-router/internal/config"
+	"home-router/internal/history"
 	"home-router/monitor"
 	"io/fs"
 	"log"
@@ -15,44 +17,56 @@ import (
 )
 
 type Server struct {
-	pool      *dhcp.Pool
-	cache     *hdns.Cache
-	queryLog  *hdns.QueryLog
-	blocker    *hdns.Blocker
-	dnsServer  *hdns.Server
-	cfg        *config.Config
-	startTime time.Time
-	wanIP     string
-	wanIface  string
-	lanIface  string
-	mu        sync.RWMutex // wanIP 보호
-	sessions  map[string]time.Time
-	sessMu    sync.RWMutex
-	staticFS  fs.FS
-	ddns      *ddns.Manager
-	accessLog *monitor.AccessLog
-	geoCache  *monitor.GeoIPCache
+	pool          *dhcp.Pool
+	cache         *hdns.Cache
+	queryLog      *hdns.QueryLog
+	blocker       *hdns.Blocker
+	dnsServer     *hdns.Server
+	cfg           *config.Config
+	startTime     time.Time
+	wanIP         string
+	wanIface      string
+	lanIface      string
+	mu            sync.RWMutex // wanIP 보호
+	sessions      map[string]session
+	attempts      map[string]attempt
+	cfgMu         sync.RWMutex
+	applyNAT      func(*config.Config, string) error
+	updateCapture func([]config.PortForwardEntry)
+	history       *history.Store
+	outbound      monitor.Outbound
+	sessMu        sync.RWMutex
+	staticFS      fs.FS
+	ddns          *ddns.Manager
+	accessLog     *monitor.AccessLog
+	geoCache      *monitor.GeoIPCache
 }
 
 func NewServer(cfg *config.Config, pool *dhcp.Pool, cache *hdns.Cache,
 	queryLog *hdns.QueryLog, blocker *hdns.Blocker, dnsServer *hdns.Server,
 	wanIface, lanIface string, staticFS fs.FS,
 	ddnsMgr *ddns.Manager, accessLog *monitor.AccessLog, geoCache *monitor.GeoIPCache) *Server {
+	if accessLog == nil {
+		accessLog = monitor.NewAccessLog(10000)
+	}
+	if geoCache == nil {
+		geoCache = &monitor.GeoIPCache{}
+	}
 	return &Server{
 		pool:      pool,
 		cache:     cache,
 		queryLog:  queryLog,
 		blocker:   blocker,
 		dnsServer: dnsServer,
-		cfg:       cfg,
+		cfg:       cfg.Clone(),
 		startTime: time.Now(),
 		wanIface:  wanIface,
 		lanIface:  lanIface,
-		sessions:  make(map[string]time.Time),
-		staticFS:  staticFS,
-		ddns:      ddnsMgr,
-		accessLog: accessLog,
-		geoCache:  geoCache,
+		sessions:  make(map[string]session), attempts: make(map[string]attempt),
+		staticFS: staticFS,
+		ddns:     ddnsMgr,
+		history:  accessLog.Store, accessLog: accessLog,
+		geoCache: geoCache,
 	}
 }
 
@@ -62,9 +76,13 @@ func (s *Server) SetWANIP(ip string) {
 	s.mu.Unlock()
 }
 
-func (s *Server) Start(ctx context.Context, addr string) {
+func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("POST /api/auth/logout", s.auth(s.handleLogout))
+	mux.HandleFunc("GET /api/monitor/outbound", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.outbound.Snapshot()) }))
+	mux.HandleFunc("GET /api/monitor/geo", s.auth(s.handleGeo))
+	mux.HandleFunc("GET /api/monitor/health", s.auth(s.handleHealth))
 	// API routes
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("GET /api/auth/check", s.handleAuthCheck)
@@ -114,14 +132,39 @@ func (s *Server) Start(ctx context.Context, addr string) {
 
 	// SPA — embedded frontend
 	if s.staticFS != nil {
+		mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
 		mux.Handle("/", spaHandler{fs: http.FileServerFS(s.staticFS), staticFS: s.staticFS})
 	}
 
+	return http.NewCrossOriginProtection().Handler(s.protect(mux))
+}
+
+func (s *Server) Start(ctx context.Context, addr string) {
+	if s.cfg.Monitor.Enabled {
+		go s.outbound.Run(ctx, s.cfg.Network.Lan.Subnet, s.geoCache)
+	}
+	cert, key := s.cfg.Web.CertFile, s.cfg.Web.KeyFile
 	server := &http.Server{
-		Addr:    addr,
-		Handler: corsMiddleware(mux),
+		ReadTimeout: 10 * time.Second, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second,
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		Addr:      addr,
+		Handler:   s.handler(),
 	}
 
+	go func() {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-t.C:
+				s.sessMu.Lock()
+				s.prune(now)
+				s.sessMu.Unlock()
+			}
+		}
+	}()
 	go func() {
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -129,9 +172,14 @@ func (s *Server) Start(ctx context.Context, addr string) {
 		server.Shutdown(shutCtx)
 	}()
 
-	log.Printf("[Web UI] HTTP 서버 시작: %s", addr)
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Printf("[Web UI] HTTP 서버 오류: %v", err)
+	log.Printf("[Web UI] HTTPS 서버 시작: %s", addr)
+	ln, err := listenAdmin(ctx, s.lanIface, addr)
+	if err != nil {
+		log.Printf("[Web UI] LAN listen failed: %v", err)
+		return
+	}
+	if err := server.ServeTLS(ln, cert, key); err != nil && err != http.ErrServerClosed {
+		log.Printf("[Web UI] HTTPS 서버 오류: %v", err)
 	}
 }
 

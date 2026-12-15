@@ -1,74 +1,125 @@
+//go:build linux
+
 package dhcp
 
 import (
+	"context"
+	"errors"
+	"github.com/insomniacslk/dhcp/dhcpv4"
 	"github.com/insomniacslk/dhcp/dhcpv4/nclient4"
-	"golang.org/x/net/context"
 	"log"
+	"net"
 	"time"
 )
 
+// A nil update invalidates the last lease.
 func RunClient(iface string, ctx context.Context) (<-chan *nclient4.Lease, error) {
-	ch := make(chan *nclient4.Lease)
-
+	out := make(chan *nclient4.Lease)
 	go func() {
-		defer close(ch)
-		retryDelay := 3 * time.Second
-		maxDelay := 60 * time.Second
-
-		for {
-			lease, err := doDHCP(ctx, iface)
-
-			if err != nil {
-				log.Printf("[DHCP Client] 요청 실패: %v, %s 후 재시도", err, retryDelay)
-				select {
-				case <-time.After(retryDelay):
-					retryDelay = retryDelay * 2
-					if retryDelay > maxDelay {
-						retryDelay = maxDelay
-					}
-				case <-ctx.Done():
-					return
-				}
-				continue
-			}
-			retryDelay = 3 * time.Second
-			ch <- lease
-
-			renewalTime := lease.ACK.IPAddressLeaseTime(0) / 2
-			if renewalTime < 30*time.Second {
-				renewalTime = 30 * time.Second
-			}
-			log.Printf("[DHCP Client] 다음 갱신: %s 후", renewalTime)
+		defer close(out)
+		send := func(l *nclient4.Lease) bool {
 			select {
-			case <-time.After(renewalTime):
+			case out <- l:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
+		var current *nclient4.Lease
+		var expires, rebind time.Time
+		delay := time.Duration(0)
+		retry := 3 * time.Second
+		for {
+			select {
 			case <-ctx.Done():
 				return
+			case <-time.After(delay):
 			}
+			if current != nil && !time.Now().Before(expires) {
+				current = nil
+				if !send(nil) {
+					return
+				}
+			}
+			var cancel context.CancelFunc
+			attempt := ctx
+			if current != nil {
+				deadline := expires
+				if time.Now().Before(rebind) {
+					deadline = rebind
+				}
+				attempt, cancel = context.WithDeadline(ctx, deadline)
+			}
+			next, err := doDHCP(attempt, iface, current, current != nil && !time.Now().Before(rebind))
+			if cancel != nil {
+				cancel()
+			}
+			if err != nil {
+				var nak *nclient4.ErrNak
+				if errors.As(err, &nak) && current != nil {
+					current = nil
+					if !send(nil) {
+						return
+					}
+				}
+				delay = retry
+				retry = min(retry*2, time.Minute)
+				if current != nil {
+					delay = min(delay, time.Until(expires))
+					if time.Now().Before(rebind) {
+						delay = min(delay, time.Until(rebind))
+					}
+				}
+				log.Printf("[DHCP] WAN retry in %s", delay)
+				continue
+			}
+			ttl := next.ACK.IPAddressLeaseTime(0)
+			bits, _ := next.ACK.SubnetMask().Size()
+			if ttl <= 0 || bits == 0 || len(next.ACK.Router()) == 0 || next.ACK.YourIPAddr.IsUnspecified() || next.ACK.YourIPAddr.To4() == nil {
+				delay = time.Second
+				continue
+			}
+			retry = 3 * time.Second
+			current = next
+			t1 := next.ACK.IPAddressRenewalTime(ttl / 2)
+			t2 := next.ACK.IPAddressRebindingTime(ttl * 7 / 8)
+			if t1 <= 0 || t1 >= t2 || t2 >= ttl {
+				t1 = ttl / 2
+				t2 = ttl * 7 / 8
+			}
+			now := time.Now()
+			expires = now.Add(ttl)
+			rebind = now.Add(t2)
+			if !send(next) {
+				return
+			}
+			delay = time.Until(now.Add(t1))
 		}
 	}()
-
-	return ch, nil
+	return out, nil
 }
-
-func doDHCP(ctx context.Context, iface string) (*nclient4.Lease, error) {
+func doDHCP(ctx context.Context, iface string, old *nclient4.Lease, rebind bool) (*nclient4.Lease, error) {
 	client, err := nclient4.New(iface)
-	defer func() {
-		if client == nil {
-			return
-		}
-		if closeErr := client.Close(); closeErr != nil && err == nil {
-			err = closeErr
-		}
-	}()
-
 	if err != nil {
 		return nil, err
 	}
-
-	lease, err := client.Request(ctx)
+	defer client.Close()
+	if old == nil {
+		return client.Request(ctx)
+	}
+	if !rebind {
+		return client.Renew(ctx, old)
+	}
+	req, err := dhcpv4.NewRenewFromAck(old.ACK)
 	if err != nil {
 		return nil, err
 	}
-
-	return lease, nil
+	reply, err := client.SendAndRead(ctx, &net.UDPAddr{IP: net.IPv4bcast, Port: 67}, req, nclient4.IsMessageType(dhcpv4.MessageTypeAck, dhcpv4.MessageTypeNak))
+	if err != nil {
+		return nil, err
+	}
+	if reply.MessageType() == dhcpv4.MessageTypeNak {
+		return nil, &nclient4.ErrNak{Offer: old.Offer, Nak: reply}
+	}
+	return &nclient4.Lease{Offer: reply, ACK: reply, CreationTime: time.Now()}, nil
 }

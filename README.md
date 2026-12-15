@@ -47,8 +47,8 @@ NIC 2개(WAN/LAN)를 꽂은 평범한 리눅스 PC를 **가정용 공유기로 �
 | **DHCP 클라이언트** | WAN 인터페이스 IP 자동 획득·갱신 | 임대 50% 시점 갱신, 지수 백오프 재시도, **WAN IP 변경 이벤트 전파** | `dhcp/client.go` |
 | **DNS 서버** | 업스트림 포워딩 + 로컬 캐시 + 광고 차단 | TTL 기반 캐시(히트율 추적, 업스트림 실패 시 stale 폴백), blocklist(StevenBlack 등) + 화이트리스트, 쿼리 로그, 역방향 DNS | `dns/server.go`, `dns/cache.go`, `dns/blocker.go`, `dns/querylog.go` |
 | **DDNS** | WAN IP 변경 시 외부 DNS 레코드 자동 갱신 | Cloudflare / DuckDNS / 커스텀 웹훅 지원, 토큰 마스킹, 수동 강제 갱신 | `ddns/ddns.go` |
-| **트래픽 모니터링** | 인바운드 접속·호스트별 트래픽 추적 | iptables LOG 파싱 + `/proc/net/nf_conntrack` 직접 파싱, 호스트·목적지별 집계, **GeoIP(국가/조직) 조회** | `monitor/watcher.go`, `monitor/traffic.go`, `monitor/geoip.go` |
-| **인증** | 대시보드 접근 보호 | bcrypt 해시 + 세션 토큰 쿠키(HttpOnly, SameSite=Strict, 24h), 비밀번호 미설정 시 자동 비활성 | `api/middleware.go` |
+| **트래픽 모니터링** | 인바운드 접속·호스트별 트래픽 추적 | iptables LOG 파싱 + `/proc/net/nf_conntrack` 직접 파싱, 호스트·목적지별 집계, **국가별 실시간 지도**와 로컬 GeoIP, SQLite 이력 | `monitor/watcher.go`, `monitor/traffic.go`, `monitor/geoip.go` |
+| **인증** | 대시보드 접근 보호 | LAN 전용 HTTPS, bcrypt 필수, Secure·HttpOnly 쿠키, 30분 유휴 및 24시간 절대 만료 | `api/middleware.go` |
 | **실시간 스트리밍** | 로그/쿼리 실시간 전송 | SSE로 DNS 쿼리 / 접속 로그 / 시스템 로그 라이브 스트림 | `api/server.go` |
 
 ---
@@ -57,7 +57,7 @@ NIC 2개(WAN/LAN)를 꽂은 평범한 리눅스 PC를 **가정용 공유기로 �
 
 | 도메인 | 주요 엔드포인트 |
 |--------|------------------|
-| 인증 | `POST /api/auth/login` · `GET /api/auth/check` |
+| 인증 | `POST /api/auth/login` · `GET /api/auth/check` · `POST /api/auth/logout` |
 | 대시보드 | `GET /api/dashboard` |
 | DHCP | `GET /api/dhcp/leases` · `/pool` · `/static-leases` (GET/POST/DELETE) |
 | DNS | `GET /api/dns/stats` · `/querylog` · `/cache/stats` · `/blocker/stats` · `POST /blocker/reload` · `/blocker/whitelist` (GET/POST/DELETE) |
@@ -65,7 +65,7 @@ NIC 2개(WAN/LAN)를 꽂은 평범한 리눅스 PC를 **가정용 공유기로 �
 | 네트워크 | `GET /api/network/wan` · `/lan` |
 | 시스템 | `GET /api/system/uptime` · `/config` · `/logs` |
 | DDNS | `GET /api/ddns/status` · `POST /update` · `POST /config` |
-| 모니터 | `GET /api/monitor/access-log` · `/stats` · `/traffic` · `/connections` |
+| 모니터 | `GET /api/monitor/access-log` · `/stats` · `/traffic` · `/connections` · `/geo` · `/health` · `/outbound` |
 | SSE | `GET /api/sse/dns-querylog` · `/access-log` · `/system-logs` |
 
 ---
@@ -99,9 +99,12 @@ WAN IP·활성 임대 수·DNS 질의 수·차단율을 통계 카드로 요약�
 ![네트워크](docs/screenshots/network.png)
 
 ### 보안 모니터링
-트래픽(호스트별 + 목적지 펼쳐보기) / 활성 연결 / **실시간 접속 모니터(SSE)** / 접속 로그 탭. 목적지에 국가·조직(GeoIP) 정보가 함께 표시됩니다.
 
-![보안 모니터링](docs/screenshots/security.png)
+**Security → Traffic Map**에서 대한민국 중심의 세계지도와 동아시아 확대 보기를 전환할 수 있습니다. 청록색 실선은 WAN에서 관측한 새 연결 시도, 주황색 점선은 LAN 기기가 외부로 보낸 데이터의 증가량입니다. **예시 재생**은 가상 데이터로만 동작합니다. **실시간 복귀**를 누르면 실제 관측 화면으로 돌아옵니다.
+
+![가상 트래픽으로 재생한 지도](docs/screenshots/traffic-map.png)
+
+국가를 선택하면 1시간·24시간·7일 동안의 WAN 관측 수와 고유 IP, 상위 포트, 최근 10건을 확인할 수 있습니다. 포트 태그로 상세 목록을 좁힐 수 있습니다. 더 많은 이력은 Access Log에서 조회합니다. [수집 방식과 한계](docs/phase-3.md)를 참고하세요.
 
 ### DDNS · 로그
 DDNS 상태/설정(Cloudflare·DuckDNS·커스텀), 시스템 로그 및 DNS 질의 **실시간 스트림(SSE)**.
@@ -134,7 +137,7 @@ ddns/          — DDNS 클라이언트 (Cloudflare/DuckDNS/커스텀)
 monitor/       — 트래픽 모니터링, conntrack, GeoIP
 network/       — 인터페이스 IP/라우트 설정 (netlink)
 api/           — REST API + SSE 서버, 세션 인증
-internal/      — 내부 패키지 (config, iface)
+internal/      — 내부 패키지 (config, iface, history)
 web/           — React 프론트엔드 (Vite + Ant Design)
   ├─ src/pages/        — 10개 화면 (Dashboard, DHCP, DNS, Security ...)
   ├─ src/components/   — 도메인별 차트·테이블·모달
@@ -148,46 +151,30 @@ web/           — React 프론트엔드 (Vite + Ant Design)
 
 ### 요구 사항
 
-- Linux (netlink, iptables 사용)
-- Go 1.26+
-- Node.js 18+ (Web UI 빌드)
-- root 권한
+- Linux, systemd, iptables와 iptables-restore, WAN/LAN 인터페이스 2개
+- Go 1.26.1 이상과 Node.js 22 이상, npm
+- 운영 시 root 권한. WAN 관측에는 커널 로그와 journalctl, 송신량에는 바이트 집계가 활성화된 nf_conntrack 및 `/proc/net/nf_conntrack` 또는 `conntrack` 명령이 필요합니다.
 
-### 빌드
+### 신규 설치 및 업그레이드
 
 ```bash
-make build          # Web UI + Go 바이너리 통합 빌드
-sudo ./home-router  # 실행 (root 권한 필요)
-make deploy         # systemd 배포
+make check
+test -e config.yml || install -m 0600 config.example.yml config.yml
 ```
 
-### 설정
+1. [설정 예시](config.example.yml)를 참고해 WAN/LAN MAC을 실제 장치 값으로 바꾸세요. LAN CIDR의 호스트 주소와 DHCP 게이트웨이, DNS와 관리 화면의 수신 주소를 일치시키세요.
+2. 예시의 관리 화면은 꺼져 있습니다. 켜려면 `htpasswd -nBC 12 admin`을 실행하고 출력에서 `admin:` 다음의 bcrypt 해시 전체를 `web.password_hash`에 넣으세요. LAN에서 신뢰하는 인증서와 개인 키의 절대 경로를 `web.cert_file`과 `web.key_file`에 지정하고 `web.enabled: true`로 변경하세요. 접속 IP 또는 호스트명이 인증서 SAN에 포함되어야 합니다. 개인 키와 설정 파일은 소유자만 읽도록 관리하세요.
+3. 기존 설치에서는 `/etc/home-router/config.yml`과 방화벽 규칙을 먼저 백업하고 운영 설정에 직접 변경을 반영하세요. 기존 와일드카드 수신 주소나 평문 HTTP는 사용할 수 없습니다. 커스텀 DDNS는 HTTPS 목적지의 호스트와 포트를 `ddns.allowed_hosts`에 등록하세요. [전환 점검 사항](docs/phase-3.md)도 확인하세요.
 
-`config.yml`에서 WAN/LAN MAC 주소, DHCP 범위, DNS 업스트림, 포트포워딩 등을 설정합니다.
-
-```yaml
-network:
-  wan:
-    mac_address: "xx:xx:xx:xx:xx:xx"
-  lan:
-    mac_address: "xx:xx:xx:xx:xx:xx"
-    subnet: "192.168.1.1/24"
-
-dhcp:
-  server:
-    range_start: "192.168.1.3"
-    range_end: "192.168.1.254"
-
-dns:
-  enabled: true
-  upstream: ["1.1.1.1", "8.8.8.8"]
-  blocklists:
-    - "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+```bash
+# 새 설치 기준. 기존 설치에서는 -config에 운영 설정 경로를 지정합니다.
+sudo ./home-router -config config.yml -check
+make deploy
+sudo systemctl enable home-router
 ```
+
+`-check`는 YAML과 설정값, 활성화된 웹 인증서와 키 쌍을 검사합니다. 장치·포트 가용성은 실행 시 확인합니다. `make deploy`는 기존 설정과 서비스 파일을 보존하며, 처음 배포할 때만 설정과 [systemd 서비스](deploy/home-router.service)를 설치합니다. 예시 주소는 `https://192.168.1.1:8443`입니다.
 
 ### 개발
 
-```bash
-make dev-web   # Web UI 개발 서버
-make dev-api   # Go API 개발 실행
-```
+`make dev-web`은 Vite 개발 서버를 엽니다. `VITE_ROUTER_URL`로 개발용 라우터 HTTPS 주소를 지정할 수 있습니다. Node가 해당 인증서를 신뢰해야 합니다. `make dev-api`는 실제 네트워크 설정까지 적용하므로 격리된 Linux 테스트 환경에서 실행하세요.

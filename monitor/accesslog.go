@@ -2,11 +2,18 @@ package monitor
 
 import (
 	"fmt"
+	"home-router/internal/history"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type AccessEntry struct {
+	history.Event
+	Kind        string    `json:"kind"`
+	SourcePort  int       `json:"sourcePort"`
+	PeerIP      string    `json:"peerIp,omitempty"`
+	Service     string    `json:"service,omitempty"`
 	Timestamp   time.Time `json:"timestamp"`
 	SourceIP    string    `json:"sourceIp"`
 	Country     string    `json:"country,omitempty"`
@@ -29,6 +36,12 @@ type AccessLog struct {
 	count       int
 	maxSize     int
 	mu          sync.Mutex
+	serviceMu   sync.RWMutex
+	services    map[string]string
+	running     atomic.Bool
+	inspection  atomic.Bool
+	Store       *history.Store
+	Dropped     atomic.Uint64
 	subscribers map[chan AccessEntry]struct{}
 	subMu       sync.RWMutex
 }
@@ -45,6 +58,15 @@ func NewAccessLog(maxSize int) *AccessLog {
 }
 
 func (a *AccessLog) Add(entry AccessEntry) {
+	if entry.Kind == "wan" {
+		a.serviceMu.RLock()
+		entry.Service = a.services[fmt.Sprintf("%s/%s/%d", entry.Protocol, entry.DestIP, entry.DestPort)]
+		a.serviceMu.RUnlock()
+	}
+	if entry.ID == "" {
+		entry.Event = history.NewEvent()
+	}
+	a.Store.Append(entry.Kind, entry.Timestamp, entry)
 	a.mu.Lock()
 	a.entries[a.pos] = entry
 	a.pos = (a.pos + 1) % a.maxSize
@@ -58,6 +80,7 @@ func (a *AccessLog) Add(entry AccessEntry) {
 		select {
 		case ch <- entry:
 		default:
+			a.Dropped.Add(1)
 		}
 	}
 	a.subMu.RUnlock()
@@ -99,21 +122,37 @@ func (a *AccessLog) Recent(n int) []AccessEntry {
 
 // Filter returns recent entries matching optional filters.
 func (a *AccessLog) Filter(n int, sourceIP string, destPort int) []AccessEntry {
-	entries := a.Recent(n)
-	if sourceIP == "" && destPort == 0 {
-		return entries
+	return a.Search(history.Filter{Limit: n, Source: sourceIP, Port: destPort})
+}
+
+// Search keeps the same filters when persistent history is unavailable.
+func (a *AccessLog) Search(f history.Filter) []AccessEntry {
+	result := []AccessEntry{}
+	if f.Limit <= 0 {
+		return result
 	}
-	filtered := make([]AccessEntry, 0, len(entries))
-	for _, e := range entries {
-		if sourceIP != "" && e.SourceIP != sourceIP {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := 0; i < a.count; i++ {
+		e := a.entries[(a.pos-1-i+a.maxSize)%a.maxSize]
+		if f.Cursor != "" {
+			if e.ID == f.Cursor {
+				f.Cursor = ""
+			}
 			continue
 		}
-		if destPort != 0 && e.DestPort != destPort {
+		ts := e.Timestamp.UnixMilli()
+		if f.Kind != "" && e.Kind != f.Kind || f.Country != "" && e.CountryCode != f.Country ||
+			f.From != 0 && ts < f.From || f.To != 0 && ts > f.To || f.Source != "" && e.SourceIP != f.Source ||
+			f.Port != 0 && e.DestPort != f.Port || f.Protocol != `` && e.Protocol != f.Protocol {
 			continue
 		}
-		filtered = append(filtered, e)
+		result = append(result, e)
+		if len(result) == f.Limit {
+			break
+		}
 	}
-	return filtered
+	return result
 }
 
 type TopItem struct {
@@ -122,11 +161,11 @@ type TopItem struct {
 }
 
 type AccessStats struct {
-	TotalEvents    int            `json:"totalEvents"`
-	UniqueSourceIP int            `json:"uniqueSourceIps"`
-	TopSourceIPs   []TopItem      `json:"topSourceIps"`
-	TopPorts       []TopItem      `json:"topPorts"`
-	Hourly         map[int]int    `json:"hourly"`
+	TotalEvents    int         `json:"totalEvents"`
+	UniqueSourceIP int         `json:"uniqueSourceIps"`
+	TopSourceIPs   []TopItem   `json:"topSourceIps"`
+	TopPorts       []TopItem   `json:"topPorts"`
+	Hourly         map[int]int `json:"hourly"`
 }
 
 func (a *AccessLog) Stats() AccessStats {
@@ -144,7 +183,7 @@ func (a *AccessLog) Stats() AccessStats {
 	for i := 0; i < a.count; i++ {
 		idx := (a.pos - 1 - i + a.maxSize) % a.maxSize
 		entry := a.entries[idx]
-		if entry.Timestamp.Before(dayAgo) {
+		if entry.Kind == "request" || entry.Timestamp.Before(dayAgo) {
 			continue
 		}
 		total++
@@ -180,4 +219,24 @@ func topNItems(m map[string]int, n int) []TopItem {
 		result = result[:n]
 	}
 	return result
+}
+
+func (a *AccessLog) Running() bool    { return a.running.Load() }
+func (a *AccessLog) Inspecting() bool { return a.inspection.Load() }
+
+// Journal FORWARD records have already undergone DNAT. Multiple external
+// mappings may share a destination, so only label unambiguous targets.
+func (a *AccessLog) Targets(targets []CaptureTarget) {
+	lookup := map[string]string{}
+	for _, t := range targets {
+		k := fmt.Sprintf("%s/%s/%d", t.Protocol, t.InternalIP, t.InternalPort)
+		if _, ok := lookup[k]; ok {
+			lookup[k] = ""
+		} else {
+			lookup[k] = t.Name
+		}
+	}
+	a.serviceMu.Lock()
+	a.services = lookup
+	a.serviceMu.Unlock()
 }

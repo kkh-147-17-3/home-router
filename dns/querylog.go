@@ -1,11 +1,17 @@
 package dns
 
 import (
+	"home-router/internal/history"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type QueryEntry struct {
+	history.Event
+	ClientName   string    `json:"clientName,omitempty"`
+	Rcode        string    `json:"rcode"`
+	Stale        bool      `json:"stale"`
 	Timestamp    time.Time `json:"timestamp"`
 	ClientIP     string    `json:"clientIp"`
 	Domain       string    `json:"domain"`
@@ -21,6 +27,9 @@ type QueryLog struct {
 	count       int
 	maxSize     int
 	mu          sync.Mutex
+	Label       func(string) string
+	Store       *history.Store
+	Dropped     atomic.Uint64
 	subscribers map[chan QueryEntry]struct{}
 	subMu       sync.RWMutex
 }
@@ -37,6 +46,13 @@ func NewQueryLog(maxSize int) *QueryLog {
 }
 
 func (q *QueryLog) Add(entry QueryEntry) {
+	if entry.ID == "" {
+		entry.Event = history.NewEvent()
+	}
+	if q.Label != nil {
+		entry.ClientName = q.Label(entry.ClientIP)
+	}
+	q.Store.Append("dns", entry.Timestamp, entry)
 	q.mu.Lock()
 	q.entries[q.pos] = entry
 	q.pos = (q.pos + 1) % q.maxSize
@@ -50,7 +66,8 @@ func (q *QueryLog) Add(entry QueryEntry) {
 	for ch := range q.subscribers {
 		select {
 		case ch <- entry:
-		default: // 버퍼 가득 차면 skip (느린 클라이언트 보호)
+		default:
+			q.Dropped.Add(1) // 버퍼 가득 차면 skip (느린 클라이언트 보호)
 		}
 	}
 	q.subMu.RUnlock()
@@ -101,6 +118,7 @@ func (q *QueryLog) Stats() QueryLogStats {
 	var totalQueries, blockedQueries, cachedQueries int
 	topBlocked := make(map[string]int)
 	topClients := make(map[string]int)
+	labels := map[string]string{}
 	hourly := make(map[int]int) // hour(0-23) → count
 
 	now := time.Now()
@@ -123,6 +141,11 @@ func (q *QueryLog) Stats() QueryLogStats {
 		if entry.Cached {
 			cachedQueries++
 		}
+		if topClients[entry.ClientIP] == 0 {
+			labels[entry.ClientIP] = entry.ClientName
+		} else if labels[entry.ClientIP] != entry.ClientName {
+			labels[entry.ClientIP] = ""
+		}
 		topClients[entry.ClientIP]++
 		hourly[entry.Timestamp.Hour()]++
 	}
@@ -132,13 +155,17 @@ func (q *QueryLog) Stats() QueryLogStats {
 		blockPercentage = float64(blockedQueries) / float64(totalQueries) * 100
 	}
 
+	clients := topN(topClients, 10)
+	for i := range clients {
+		clients[i].Label = labels[clients[i].Name]
+	}
 	return QueryLogStats{
 		TotalQueries:    totalQueries,
 		BlockedQueries:  blockedQueries,
 		CachedQueries:   cachedQueries,
 		BlockPercentage: blockPercentage,
 		TopBlocked:      topN(topBlocked, 10),
-		TopClients:      topN(topClients, 10),
+		TopClients:      clients,
 		Hourly:          hourly,
 	}
 }

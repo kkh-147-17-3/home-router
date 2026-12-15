@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"home-router/internal/history"
 	"net/http"
 	"os/exec"
+	"time"
 )
 
 func (s *Server) handleSSEDNSQueryLog(w http.ResponseWriter, r *http.Request) {
@@ -23,21 +25,13 @@ func (s *Server) handleSSEDNSQueryLog(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	fmt.Fprint(w, ": connected\n\n")
+	flusher.Flush()
 
 	ch := s.queryLog.Subscribe()
 	defer s.queryLog.Unsubscribe(ch)
 
-	for {
-		select {
-		case entry := <-ch:
-			data, _ := json.Marshal(entry)
-			fmt.Fprintf(w, "data: %s\n\n", data)
-			flusher.Flush()
-		case <-r.Context().Done():
-			return
-		}
-	}
+	stream(w, r, flusher, ch, s.history, true)
 }
 
 func (s *Server) handleSSESystemLogs(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +53,8 @@ func (s *Server) handleSSESystemLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	fmt.Fprint(w, ": connected\n\n")
+	flusher.Flush()
 
 	cmd := exec.CommandContext(r.Context(), "journalctl",
 		"-u", unit, "-f", "-o", "json", "--no-pager")
@@ -74,25 +69,45 @@ func (s *Server) handleSSESystemLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	lines := make(chan string, 64)
 	go func() {
-		<-r.Context().Done()
-		if cmd.Process != nil {
-			cmd.Process.Kill()
+		defer close(lines)
+		scanner := bufio.NewScanner(stdout)
+		for scanner.Scan() {
+			select {
+			case lines <- scanner.Text():
+			case <-r.Context().Done():
+				return
+			}
 		}
 	}()
-
-	scanner := bufio.NewScanner(stdout)
-	for scanner.Scan() {
-		line := scanner.Text()
-		entries := parseJournalOutput(line, unit)
-		if len(entries) > 0 {
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	tick := time.NewTicker(15 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-tick.C:
+			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
+				return
+			}
+		case line, ok := <-lines:
+			if !ok {
+				return
+			}
+			entries := parseJournalOutput(line, unit)
+			if len(entries) == 0 {
+				continue
+			}
 			data, _ := json.Marshal(entries[0])
-			fmt.Fprintf(w, "data: %s\n\n", data)
-			flusher.Flush()
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+				return
+			}
 		}
+		flusher.Flush()
 	}
 
-	cmd.Wait()
 }
 
 func (s *Server) handleSSEAccessLog(w http.ResponseWriter, r *http.Request) {
@@ -110,19 +125,58 @@ func (s *Server) handleSSEAccessLog(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	fmt.Fprint(w, ": connected\n\n")
+	flusher.Flush()
 
 	ch := s.accessLog.Subscribe()
 	defer s.accessLog.Unsubscribe(ch)
 
+	stream(w, r, flusher, ch, s.history, false)
+}
+
+func stream[T any](w http.ResponseWriter, r *http.Request, flusher http.Flusher, ch <-chan T, store *history.Store, dns bool) {
+	send := func(data []byte) error {
+		var e history.Event
+		if err := json.Unmarshal(data, &e); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(w, "id: %s\ndata: %s\n\n", e.ID, data)
+		return err
+	}
+	if last := r.Header.Get("Last-Event-ID"); last != "" {
+		rows, ok := store.Replay(last, dns)
+		if !ok {
+			fmt.Fprint(w, "event: resync\ndata: {}\n\n")
+		}
+		for _, row := range rows {
+			if send(row) != nil {
+				return
+			}
+		}
+		flusher.Flush()
+	}
+	tick := time.NewTicker(15 * time.Second)
+	defer tick.Stop()
 	for {
 		select {
-		case entry := <-ch:
-			data, _ := json.Marshal(entry)
-			fmt.Fprintf(w, "data: %s\n\n", data)
-			flusher.Flush()
 		case <-r.Context().Done():
 			return
+		case <-tick.C:
+			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
+				return
+			}
+		case entry, ok := <-ch:
+			if !ok {
+				return
+			}
+			b, err := json.Marshal(entry)
+			if err != nil {
+				continue
+			}
+			if send(b) != nil {
+				return
+			}
 		}
+		flusher.Flush()
 	}
 }

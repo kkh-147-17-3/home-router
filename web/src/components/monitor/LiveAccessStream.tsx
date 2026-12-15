@@ -3,22 +3,12 @@ import { ClearOutlined } from '@ant-design/icons'
 import { useSSE } from '../../hooks/useSSE'
 import type { AccessEntry } from '../../api/types'
 
-function CountryFlag({ code, country }: { code?: string; country?: string }) {
-  if (!code || code.length !== 2 || code === '??') return null
-  return (
-    <img
-      src={`https://flagcdn.com/16x12/${code.toLowerCase()}.png`}
-      alt={country || code}
-      title={country || code}
-      className="inline-block ml-1 align-middle"
-      width={16}
-      height={12}
-    />
-  )
+function CountryFlag({ code }: { code?: string; country?: string }) {
+  return code && <Tag>{code === 'XX' ? 'Private' : code === '??' ? 'Unknown' : code}</Tag>
 }
 
 export default function LiveAccessStream() {
-  const { data, connected, clear } = useSSE<AccessEntry>('/api/sse/access-log', { maxItems: 200 })
+  const { data, connected, gap, clear } = useSSE<AccessEntry>('/api/sse/access-log', { maxItems: 200 })
 
   const columns = [
     {
@@ -36,6 +26,7 @@ export default function LiveAccessStream() {
       width: 200,
       render: (_: unknown, r: AccessEntry) => (
         <div>
+          <Tag>{r.kind}</Tag>
           <span>{r.sourceIp}</span>
           <CountryFlag code={r.countryCode} country={r.country} />
           {r.org && <div className="text-xs text-gray-400">{r.org}</div>}
@@ -55,7 +46,7 @@ export default function LiveAccessStream() {
       ),
     },
     {
-      title: 'Request (Host / URL)',
+      title: 'Request (Host / method)',
       key: 'request',
       render: (_: unknown, r: AccessEntry) => {
         if (!r.host && !r.url) return <span className="text-gray-300">-</span>
@@ -75,12 +66,14 @@ export default function LiveAccessStream() {
       render: (v: string) => v.toUpperCase(),
     },
     {
-      title: 'Action',
+      title: 'Verdict',
       dataIndex: 'action',
       key: 'action',
       width: 80,
       render: (v: string) => (
-        <Tag color={v === 'DROP' ? 'red' : v === 'ACCEPT' ? 'green' : v === 'FORWARD' ? 'blue' : 'default'}>
+        <Tag
+          color={v === 'DROP' ? 'red' : v === 'ACCEPT' ? 'green' : v === 'FORWARD' ? 'blue' : 'default'}
+        >
           {v}
         </Tag>
       ),
@@ -92,15 +85,20 @@ export default function LiveAccessStream() {
   return (
     <div>
       <div className="mb-4 flex items-center gap-4">
-        <Badge status={connected ? 'success' : 'error'}
-          text={connected ? 'Connected' : 'Disconnected'} />
+        <Badge
+          status={connected ? 'success' : 'error'}
+          text={connected ? 'Connected' : 'Disconnected'}
+        />
         <span className="text-gray-500">{data.length} events</span>
-        <Button icon={<ClearOutlined />} size="small" onClick={clear}>Clear</Button>
+        <Button icon={<ClearOutlined />} size="small" onClick={clear}>
+          Clear
+        </Button>
       </div>
+      {gap && <div role="alert">Stream gap · Check saved history</div>}
       <Table
         dataSource={reversed}
         columns={columns}
-        rowKey={(_, i) => String(i)}
+        rowKey="eventId"
         size="small"
         pagination={false}
         scroll={{ y: 500 }}

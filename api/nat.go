@@ -2,10 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"home-router/internal/config"
-	"home-router/nat"
 	"log"
 	"net/http"
+	"slices"
 )
 
 type portForwardResponse struct {
@@ -55,73 +56,73 @@ func (s *Server) handleNATAddPortForward(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	s.mu.RLock()
-	wanIP := s.wanIP
-	s.mu.RUnlock()
-
-	pf := nat.PortForward{
-		Name:         req.Name,
-		Protocol:     req.Protocol,
-		ExternalPort: req.ExternalPort,
-		InternalIP:   req.InternalIP,
-		InternalPort: req.InternalPort,
-	}
-
-	if err := nat.AddPortForward(s.wanIface, wanIP, pf); err != nil {
-		http.Error(w, `{"error":"failed to add port forward: `+err.Error()+`"}`, http.StatusInternalServerError)
+	next := s.cfg.Clone()
+	next.PortForwarding = append(next.PortForwarding, config.PortForwardEntry{Name: req.Name, Protocol: req.Protocol, ExternalPort: req.ExternalPort, InternalIP: req.InternalIP, InternalPort: req.InternalPort})
+	s.replaceForwards(w, next)
+}
+func (s *Server) handleNATRemovePortForward(w http.ResponseWriter, r *http.Request) {
+	next := s.cfg.Clone()
+	next.PortForwarding = slices.DeleteFunc(next.PortForwarding, func(f config.PortForwardEntry) bool { return f.Name == r.PathValue("name") })
+	if len(next.PortForwarding) == len(s.cfg.PortForwarding) {
+		http.Error(w, "not found", 404)
 		return
 	}
-
-	s.cfg.PortForwarding = append(s.cfg.PortForwarding, config.PortForwardEntry{
-		Name:         req.Name,
-		Protocol:     req.Protocol,
-		ExternalPort: req.ExternalPort,
-		InternalIP:   req.InternalIP,
-		InternalPort: req.InternalPort,
-	})
-
-	if err := s.cfg.Save(); err != nil {
-		log.Printf("[API] 포트포워딩 설정 저장 실패: %v", err)
+	s.replaceForwards(w, next)
+}
+func (s *Server) commit(w http.ResponseWriter, next *config.Config) bool {
+	if err := next.Validate(); err != nil {
+		http.Error(w, err.Error(), 400)
+		return false
 	}
-
+	if err := next.Save(); err != nil {
+		http.Error(w, "settings not saved", 500)
+		return false
+	}
+	s.cfg = next
+	return true
+}
+func (s *Server) replaceForwards(w http.ResponseWriter, next *config.Config) {
+	if err := next.Validate(); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	if err := s.reconcile(next, s.wanIP, true); err != nil {
+		log.Printf("[NAT] %v", err)
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	s.cfg = next
+	if s.updateCapture != nil {
+		s.updateCapture(next.PortForwarding)
+	}
 	writeJSON(w, map[string]string{"status": "ok"})
 }
-
-func (s *Server) handleNATRemovePortForward(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	if name == "" {
-		http.Error(w, `{"error":"name required"}`, http.StatusBadRequest)
-		return
+func (s *Server) reconcile(next *config.Config, ip string, save bool) error {
+	if s.applyNAT == nil {
+		return fmt.Errorf("firewall unavailable")
 	}
-
-	s.mu.RLock()
-	wanIP := s.wanIP
-	s.mu.RUnlock()
-
-	found := false
-	for i, pf := range s.cfg.PortForwarding {
-		if pf.Name == name {
-			nat.RemovePortForward(s.wanIface, wanIP, nat.PortForward{
-				Name:         pf.Name,
-				Protocol:     pf.Protocol,
-				ExternalPort: pf.ExternalPort,
-				InternalIP:   pf.InternalIP,
-				InternalPort: pf.InternalPort,
-			})
-			s.cfg.PortForwarding = append(s.cfg.PortForwarding[:i], s.cfg.PortForwarding[i+1:]...)
-			found = true
-			break
-		}
+	err := s.applyNAT(next, ip)
+	if err == nil && save {
+		err = next.Save()
 	}
-
-	if !found {
-		http.Error(w, `{"error":"port forward not found"}`, http.StatusNotFound)
-		return
+	if err == nil {
+		return nil
 	}
-
-	if err := s.cfg.Save(); err != nil {
-		log.Printf("[API] 포트포워딩 설정 저장 실패: %v", err)
+	if rollback := s.applyNAT(s.cfg, s.wanIP); rollback != nil {
+		return fmt.Errorf("firewall update and rollback failed, check router")
 	}
-
-	writeJSON(w, map[string]string{"status": "ok"})
+	return fmt.Errorf("firewall update failed, previous rules restored")
+}
+func (s *Server) ChangeWAN(ip string) error {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	if err := s.reconcile(s.cfg, ip, false); err != nil {
+		return err
+	}
+	s.SetWANIP(ip)
+	return nil
+}
+func (s *Server) SetNetworkHooks(apply func(*config.Config, string) error, capture func([]config.PortForwardEntry)) {
+	s.applyNAT = apply
+	s.updateCapture = capture
 }

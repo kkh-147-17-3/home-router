@@ -4,10 +4,10 @@ import Sidebar from './Sidebar'
 
 const { Content } = Layout
 
-export default function AppLayout() {
+export default function AppLayout({ logout }: { logout: () => void }) {
   return (
     <Layout className="min-h-screen">
-      <Sidebar />
+      <Sidebar logout={logout} />
       <Layout>
         <Content className="p-6 bg-gray-50">
           <Outlet />

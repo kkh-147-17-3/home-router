@@ -1,5 +1,5 @@
 import { Modal, Form, Input, InputNumber, Select, message } from 'antd'
-import { addPortForward } from '../../api/client'
+import { addPortForward, portForwardError } from '../../api/client'
 
 interface Props {
   open: boolean
@@ -18,8 +18,8 @@ export default function AddPortForwardModal({ open, onClose, onSuccess }: Props)
       form.resetFields()
       onClose()
       onSuccess()
-    } catch {
-      message.error('Failed to add port forward')
+    } catch (error) {
+      message.error(portForwardError(error), 8)
     }
   }
 

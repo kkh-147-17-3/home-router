@@ -1,8 +1,16 @@
-import { Layout, Menu } from 'antd'
+import { useState } from 'react'
+import { Layout, Menu, Button, message } from 'antd'
 import {
-  DashboardOutlined, WifiOutlined, SafetyOutlined,
-  SwapOutlined, GlobalOutlined, SettingOutlined, FileTextOutlined,
-  CloudOutlined, AlertOutlined,
+  LogoutOutlined,
+  DashboardOutlined,
+  WifiOutlined,
+  SafetyOutlined,
+  SwapOutlined,
+  GlobalOutlined,
+  SettingOutlined,
+  FileTextOutlined,
+  CloudOutlined,
+  AlertOutlined,
 } from '@ant-design/icons'
 import { useNavigate, useLocation } from 'react-router-dom'
 
@@ -20,14 +28,15 @@ const menuItems = [
   { key: '/logs', icon: <FileTextOutlined />, label: 'Logs' },
 ]
 
-export default function Sidebar() {
+export default function Sidebar({ logout }: { logout: () => void }) {
+  const [small, setSmall] = useState(false)
   const navigate = useNavigate()
   const location = useLocation()
 
   return (
-    <Sider breakpoint="lg" collapsedWidth="60" className="min-h-screen">
+    <Sider onBreakpoint={setSmall} breakpoint="lg" collapsedWidth="60" className="min-h-screen">
       <div className="text-white text-center py-4 text-lg font-bold">
-        Home Router
+        {small ? 'HR' : 'Home Router'}
       </div>
       <Menu
         theme="dark"
@@ -36,6 +45,22 @@ export default function Sidebar() {
         items={menuItems}
         onClick={({ key }) => navigate(key)}
       />
+      <Button
+        type="text"
+        block
+        style={{ color: 'white', marginTop: 18 }}
+        icon={<LogoutOutlined />}
+        title="Logout"
+        onClick={async () => {
+          try {
+            await logout()
+          } catch {
+            message.error('Logout failed. Please try again.')
+          }
+        }}
+      >
+        {small ? null : 'Logout'}
+      </Button>
     </Sider>
   )
 }

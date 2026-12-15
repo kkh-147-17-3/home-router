@@ -2,11 +2,12 @@ package ddns
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -42,20 +43,19 @@ func (c *CloudflareProvider) Update(ip string) error {
 
 	req, err := http.NewRequest("PUT", url, bytes.NewReader(data))
 	if err != nil {
-		return err
+		return fmt.Errorf("invalid provider request")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("cloudflare request: %w", err)
+		return fmt.Errorf("Cloudflare unavailable")
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("cloudflare API error %d: %s", resp.StatusCode, string(respBody))
+		return fmt.Errorf("Cloudflare HTTP %d", resp.StatusCode)
 	}
 
 	return nil
@@ -64,6 +64,7 @@ func (c *CloudflareProvider) Update(ip string) error {
 // GenericProvider uses a simple GET request with placeholder substitution.
 // Supports DuckDNS and similar services.
 type GenericProvider struct {
+	Duck      bool
 	UpdateURL string // URL template with {{ip}} and {{domain}} placeholders
 	Domain    string
 	Token     string
@@ -72,50 +73,58 @@ type GenericProvider struct {
 func (g *GenericProvider) Name() string { return "generic" }
 
 func (g *GenericProvider) Update(ip string) error {
-	url := g.UpdateURL
-	url = strings.ReplaceAll(url, "{{ip}}", ip)
-	url = strings.ReplaceAll(url, "{{domain}}", g.Domain)
-	url = strings.ReplaceAll(url, "{{token}}", g.Token)
-
-	resp, err := http.Get(url)
+	target := strings.NewReplacer("{{ip}}", url.QueryEscape(ip), "{{domain}}", url.QueryEscape(g.Domain), "{{token}}", url.QueryEscape(g.Token)).Replace(g.UpdateURL)
+	resp, err := httpClient.Get(target)
 	if err != nil {
-		return fmt.Errorf("generic ddns request: %w", err)
+		return fmt.Errorf("DDNS request failed")
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("generic ddns error %d: %s", resp.StatusCode, string(respBody))
+		return fmt.Errorf("DDNS HTTP %d", resp.StatusCode)
 	}
-
+	if g.Duck {
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 64))
+		if err != nil || strings.TrimSpace(string(b)) != "OK" {
+			return fmt.Errorf("DuckDNS rejected update")
+		}
+	}
 	return nil
 }
 
+var httpClient = &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 // Status holds the current DDNS state.
 type Status struct {
-	Enabled    bool      `json:"enabled"`
-	Provider   string    `json:"provider"`
-	Domain     string    `json:"domain"`
-	LastIP     string    `json:"lastIp"`
-	LastUpdate time.Time `json:"lastUpdate"`
-	LastError  string    `json:"lastError,omitempty"`
+	Enabled       bool      `json:"enabled"`
+	Provider      string    `json:"provider"`
+	Domain        string    `json:"domain"`
+	LastSuccessIP string    `json:"lastSuccessIp"`
+	LastSuccess   time.Time `json:"lastSuccess"`
+	LastIP        string    `json:"lastIp"`
+	LastUpdate    time.Time `json:"lastUpdate"`
+	LastError     string    `json:"lastError,omitempty"`
 }
 
 // Manager manages DDNS updates.
 type Manager struct {
-	provider DDNSProvider
-	mu       sync.RWMutex
-	lastIP   string
-	lastTime time.Time
-	lastErr  string
-	enabled  bool
-	domain   string
-	provName string
+	wake       chan struct{}
+	serial     sync.Mutex
+	generation uint64
+	success    time.Time
+	successIP  string
+	provider   DDNSProvider
+	mu         sync.RWMutex
+	lastIP     string
+	lastTime   time.Time
+	lastErr    string
+	enabled    bool
+	domain     string
+	provName   string
 }
 
 // NewManager creates a DDNSManager from config values.
 func NewManager(enabled bool, provider, domain, token, zoneID, recordID string, proxied bool, updateURL string) *Manager {
-	m := &Manager{
+	m := &Manager{wake: make(chan struct{}, 1),
 		enabled:  enabled,
 		domain:   domain,
 		provName: provider,
@@ -136,9 +145,9 @@ func NewManager(enabled bool, provider, domain, token, zoneID, recordID string, 
 		}
 	case "duckdns":
 		m.provider = &GenericProvider{
-			UpdateURL: "https://www.duckdns.org/update?domains={{domain}}&token={{token}}&ip={{ip}}",
-			Domain:    domain,
-			Token:     token,
+			Duck: true, UpdateURL: "https://www.duckdns.org/update?domains={{domain}}&token={{token}}&ip={{ip}}",
+			Domain: domain,
+			Token:  token,
 		}
 	case "custom":
 		if updateURL != "" {
@@ -158,96 +167,80 @@ func (m *Manager) Reconfigure(enabled bool, provider, domain, token, zoneID, rec
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	next := NewManager(enabled, provider, domain, token, zoneID, recordID, proxied, updateURL)
+	m.provider = next.provider
 	m.enabled = enabled
 	m.domain = domain
 	m.provName = provider
-	m.provider = nil
-
-	if !enabled {
-		return
-	}
-
-	switch provider {
-	case "cloudflare":
-		m.provider = &CloudflareProvider{
-			Token:    token,
-			ZoneID:   zoneID,
-			RecordID: recordID,
-			Domain:   domain,
-			Proxied:  proxied,
-		}
-	case "duckdns":
-		m.provider = &GenericProvider{
-			UpdateURL: "https://www.duckdns.org/update?domains={{domain}}&token={{token}}&ip={{ip}}",
-			Domain:    domain,
-			Token:     token,
-		}
-	case "custom":
-		if updateURL != "" {
-			m.provider = &GenericProvider{
-				UpdateURL: updateURL,
-				Domain:    domain,
-				Token:     token,
-			}
-		}
+	m.generation++
+	m.successIP = ""
+	m.lastErr = ""
+	m.success = time.Time{}
+	m.lastTime = time.Time{}
+	m.signal()
+}
+func (m *Manager) signal() {
+	select {
+	case m.wake <- struct{}{}:
+	default:
 	}
 }
-
-// UpdateIP is called when the WAN IP changes.
 func (m *Manager) UpdateIP(ip string) {
 	m.mu.Lock()
-	if !m.enabled || m.provider == nil {
-		m.mu.Unlock()
-		return
+	defer m.mu.Unlock()
+	if m.lastIP != ip {
+		m.lastIP = ip
+		m.generation++
+		m.signal()
 	}
-	m.lastIP = ip
-	provider := m.provider
-	m.mu.Unlock()
-
-	log.Printf("[DDNS] IP 변경 감지, 업데이트 중: %s", ip)
-	if err := provider.Update(ip); err != nil {
-		log.Printf("[DDNS] 업데이트 실패: %v", err)
-		m.mu.Lock()
-		m.lastErr = err.Error()
-		m.lastTime = time.Now()
-		m.mu.Unlock()
-		return
-	}
-
-	log.Printf("[DDNS] 업데이트 성공: %s", ip)
-	m.mu.Lock()
-	m.lastErr = ""
-	m.lastTime = time.Now()
-	m.mu.Unlock()
 }
 
-// ForceUpdate triggers a DDNS update with the current known IP.
+// Run retries failed updates without holding up the WAN lease loop.
+func (m *Manager) Run(ctx context.Context) {
+	var retry <-chan time.Time
+	delay := time.Minute
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-m.wake:
+			delay = time.Minute
+		case <-retry:
+		}
+		retry = nil
+		st := m.Status()
+		if !st.Enabled || st.LastIP == "" {
+			continue
+		}
+		if err := m.ForceUpdate(); err != nil {
+			retry = time.After(delay)
+			delay = min(delay*2, 30*time.Minute)
+		}
+	}
+}
 func (m *Manager) ForceUpdate() error {
+	m.serial.Lock()
+	defer m.serial.Unlock()
 	m.mu.RLock()
-	if !m.enabled || m.provider == nil {
-		m.mu.RUnlock()
-		return fmt.Errorf("DDNS not enabled or not configured")
-	}
-	ip := m.lastIP
-	provider := m.provider
+	p, ip, version := m.provider, m.lastIP, m.generation
 	m.mu.RUnlock()
-
-	if ip == "" {
-		return fmt.Errorf("no WAN IP available")
+	if ip == "" || p == nil {
+		return fmt.Errorf("DDNS or WAN unavailable")
 	}
-
-	if err := provider.Update(ip); err != nil {
-		m.mu.Lock()
+	err := p.Update(ip)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if version != m.generation {
+		return fmt.Errorf("configuration changed")
+	}
+	m.lastTime = time.Now()
+	if err != nil {
 		m.lastErr = err.Error()
-		m.lastTime = time.Now()
-		m.mu.Unlock()
 		return err
 	}
-
-	m.mu.Lock()
 	m.lastErr = ""
-	m.lastTime = time.Now()
-	m.mu.Unlock()
+	m.successIP = ip
+	m.success = m.lastTime
 	return nil
 }
 
@@ -255,7 +248,7 @@ func (m *Manager) ForceUpdate() error {
 func (m *Manager) Status() Status {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return Status{
+	return Status{LastSuccess: m.success, LastSuccessIP: m.successIP,
 		Enabled:    m.enabled,
 		Provider:   m.provName,
 		Domain:     m.domain,

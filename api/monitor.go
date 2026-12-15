@@ -1,9 +1,11 @@
 package api
 
 import (
+	"home-router/internal/history"
 	"home-router/monitor"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 func (s *Server) handleMonitorAccessLog(w http.ResponseWriter, r *http.Request) {
@@ -12,25 +14,58 @@ func (s *Server) handleMonitorAccessLog(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	limit := 200
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if n, err := strconv.Atoi(l); err == nil && n > 0 && n <= 1000 {
-			limit = n
-		}
-	}
-
-	sourceIP := r.URL.Query().Get("source_ip")
-	var destPort int
-	if dp := r.URL.Query().Get("dest_port"); dp != "" {
-		destPort, _ = strconv.Atoi(dp)
-	}
-
-	entries := s.accessLog.Filter(limit, sourceIP, destPort)
-	if entries == nil {
-		writeJSON(w, []struct{}{})
+	f := eventFilter(r)
+	if s.history != nil {
+		s.list(w, f)
 		return
 	}
-	writeJSON(w, entries)
+	writeJSON(w, s.accessLog.Search(f))
+}
+func eventFilter(r *http.Request) history.Filter {
+	q := r.URL.Query()
+	hours, _ := strconv.Atoi(q.Get("hours"))
+	if hours != 1 && hours != 168 {
+		hours = 24
+	}
+	end, _ := strconv.ParseInt(q.Get("to"), 10, 64)
+	now := time.Now().UnixMilli()
+	if end <= 0 || end > now {
+		end = now
+	}
+	n, _ := strconv.Atoi(q.Get("limit"))
+	if n < 1 || n > 1000 {
+		n = 200
+	}
+	kind := "wan"
+	if q.Get("kind") == "request" {
+		kind = "request"
+	}
+	port, _ := strconv.Atoi(q.Get("dest_port"))
+	return history.Filter{From: end - int64(hours)*3600000, To: end, Kind: kind, Country: q.Get("country"), Source: q.Get("source_ip"), Port: port, Protocol: q.Get("protocol"), Limit: n, Cursor: q.Get("before")}
+}
+func (s *Server) list(w http.ResponseWriter, f history.Filter) {
+	rows, err := s.history.List(f)
+	if err != nil {
+		http.Error(w, "history unavailable", 503)
+		return
+	}
+	writeJSON(w, rows)
+}
+func (s *Server) handleGeo(w http.ResponseWriter, r *http.Request) {
+	if s.history == nil {
+		http.Error(w, "history unavailable", 503)
+		return
+	}
+	f := eventFilter(r)
+	rows, err := s.history.Groups(f)
+	if err != nil {
+		http.Error(w, "history unavailable", 503)
+		return
+	}
+	writeJSON(w, map[string]any{"from": f.From, "to": f.To, "groups": rows})
+}
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"serverTime": time.Now().UnixMilli(), "enabled": s.cfg.Monitor.Enabled, "running": s.accessLog.Running(), "inspection": s.accessLog.Inspecting(), "deepInspect": s.cfg.Monitor.DeepInspect, "geoBuiltAt": s.geoCache.Version(), "storage": s.history.Status(), "streamDrops": s.accessLog.Dropped.Load()})
 }
 
 func (s *Server) handleMonitorStats(w http.ResponseWriter, r *http.Request) {
@@ -76,19 +111,13 @@ func (s *Server) handleMonitorTraffic(w http.ResponseWriter, r *http.Request) {
 		for i := range summary.Hosts {
 			for j := range summary.Hosts[i].TopDests {
 				ep := &summary.Hosts[i].TopDests[j]
-				ep.Domain = s.dnsServer.ReverseDNS.Lookup(ep.IP)
+				ep.Domain = s.dnsServer.ReverseDNS.Lookup(summary.Hosts[i].IP, ep.IP)
 				if ep.Domain == "" && s.geoCache != nil {
 					ep.Org = s.geoCache.Lookup(ep.IP).Org
 				}
 			}
 		}
-		for i := range summary.TopDestinations {
-			ep := &summary.TopDestinations[i]
-			ep.Domain = s.dnsServer.ReverseDNS.Lookup(ep.IP)
-			if ep.Domain == "" && s.geoCache != nil {
-				ep.Org = s.geoCache.Lookup(ep.IP).Org
-			}
-		}
+
 	}
 
 	writeJSON(w, summary)
@@ -117,7 +146,7 @@ func (s *Server) handleMonitorConnections(w http.ResponseWriter, r *http.Request
 	// ReverseDNS로 목적지 도메인 채우기 + Org 정보
 	if s.dnsServer != nil && s.dnsServer.ReverseDNS != nil {
 		for i := range entries {
-			entries[i].DstDomain = s.dnsServer.ReverseDNS.Lookup(entries[i].DstIP)
+			entries[i].DstDomain = s.dnsServer.ReverseDNS.Lookup(entries[i].SrcIP, entries[i].DstIP)
 			if entries[i].DstDomain == "" && s.geoCache != nil {
 				entries[i].DstOrg = s.geoCache.Lookup(entries[i].DstIP).Org
 			}

@@ -3,84 +3,61 @@ package dns
 import (
 	"net"
 	"sync"
+	"time"
 
 	"github.com/miekg/dns"
 )
 
 // ReverseDNS 는 IP→도메인 역방향 매핑을 유지한다.
 // DNS 응답의 A/AAAA 레코드에서 자동으로 채워진다.
+type record struct {
+	name    string
+	expires time.Time
+}
 type ReverseDNS struct {
-	m       map[string]string
-	mu      sync.RWMutex
+	mu      sync.Mutex
+	m       map[string]record
 	maxSize int
 }
 
 func NewReverseDNS(maxSize int) *ReverseDNS {
-	if maxSize <= 0 {
-		maxSize = 50000
-	}
-	return &ReverseDNS{
-		m:       make(map[string]string),
-		maxSize: maxSize,
-	}
+	return &ReverseDNS{m: make(map[string]record), maxSize: maxSize}
 }
-
-// LearnFromResponse 는 DNS 응답에서 IP→도메인 매핑을 추출한다.
-func (r *ReverseDNS) LearnFromResponse(msg *dns.Msg) {
+func (r *ReverseDNS) LearnFromResponse(client string, msg *dns.Msg) {
 	if msg == nil || len(msg.Question) == 0 {
 		return
 	}
-	domain := normalizeDomain(msg.Question[0].Name)
-
 	r.mu.Lock()
 	defer r.mu.Unlock()
-
 	for _, rr := range msg.Answer {
-		switch a := rr.(type) {
+		var ip net.IP
+		switch v := rr.(type) {
 		case *dns.A:
-			r.put(a.A.String(), domain)
+			ip = v.A
 		case *dns.AAAA:
-			r.put(a.AAAA.String(), domain)
-		case *dns.CNAME:
-			// CNAME 타겟도 같은 도메인으로 매핑
-			r.put(normalizeDomain(a.Target), domain)
+			ip = v.AAAA
+		default:
+			continue
 		}
-	}
-}
-
-func (r *ReverseDNS) put(ip, domain string) {
-	if len(r.m) >= r.maxSize {
-		// 가득 차면 절반 제거
-		i := 0
-		for k := range r.m {
-			delete(r.m, k)
-			i++
-			if i >= r.maxSize/2 {
+		if len(r.m) >= r.maxSize {
+			for k := range r.m {
+				delete(r.m, k)
 				break
 			}
 		}
+		r.m[client+"|"+ip.String()] = record{normalizeDomain(msg.Question[0].Name), time.Now().Add(time.Duration(rr.Header().Ttl) * time.Second)}
 	}
-	r.m[ip] = domain
 }
-
-// Lookup 은 IP에 대응하는 도메인을 반환한다.
-func (r *ReverseDNS) Lookup(ip string) string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.m[ip]
-}
-
-// LookupMany 는 여러 IP를 한 번에 조회한다.
-func (r *ReverseDNS) LookupMany(ips []string) map[string]string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	result := make(map[string]string, len(ips))
-	for _, ip := range ips {
-		if domain, ok := r.m[ip]; ok {
-			result[ip] = domain
-		}
+func (r *ReverseDNS) Lookup(client, ip string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := client + "|" + ip
+	v := r.m[key]
+	if time.Now().Before(v.expires) {
+		return v.name
 	}
-	return result
+	delete(r.m, key)
+	return ""
 }
 
 // IsPrivate 는 사설 IP인지 확인한다.

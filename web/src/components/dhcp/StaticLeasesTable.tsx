@@ -24,6 +24,7 @@ export default function StaticLeasesTable({ leases, onRefresh }: Props) {
   }
 
   const columns = [
+    { title: 'Name', dataIndex: 'hostname', key: 'hostname' },
     { title: 'MAC', dataIndex: 'mac', key: 'mac' },
     { title: 'IP', dataIndex: 'ip', key: 'ip' },
     {
@@ -31,7 +32,9 @@ export default function StaticLeasesTable({ leases, onRefresh }: Props) {
       key: 'action',
       render: (_: unknown, record: LeaseInfo) => (
         <Popconfirm title="Remove this static lease?" onConfirm={() => handleDelete(record.mac)}>
-          <Button danger icon={<DeleteOutlined />} size="small">Delete</Button>
+          <Button danger icon={<DeleteOutlined />} size="small">
+            Delete
+          </Button>
         </Popconfirm>
       ),
     },

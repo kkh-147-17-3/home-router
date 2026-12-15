@@ -19,7 +19,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 	resp := dashboardResponse{
 		WANIP:      wanIP,
-		DNSEnabled: s.cfg.Dns.Enabled,
+		DNSEnabled: s.dnsServer.Ready(),
 	}
 
 	if s.pool != nil {

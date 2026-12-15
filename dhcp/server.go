@@ -9,10 +9,19 @@ import (
 	"net"
 )
 
-func RunServer(ctx context.Context, iface string, pool *Pool, cfg *config.Config) error {
+func RunServer(ctx context.Context, iface string, pool *Pool, cfg *config.Config, ready func() bool) error {
 	handler := func(conn net.PacketConn, peer net.Addr, m *dhcpv4.DHCPv4) {
+		if !ready() {
+			return
+		}
 		msgType := m.MessageType()
 		macAddress := m.ClientHWAddr
+		if config.MAC(macAddress.String()) == "" {
+			return
+		}
+		if id := m.ServerIdentifier(); id != nil && !id.Equal(net.ParseIP(cfg.Dhcp.Server.Gateway)) {
+			return
+		}
 		hostname := m.HostName()
 		logHostname := hostname
 		if logHostname == "" {
@@ -27,7 +36,7 @@ func RunServer(ctx context.Context, iface string, pool *Pool, cfg *config.Config
 		case dhcpv4.MessageTypeRequest:
 			replyType = dhcpv4.MessageTypeAck
 		case dhcpv4.MessageTypeDecline:
-			pool.handleDecline(macAddress.String())
+			pool.handleDecline(macAddress.String(), m.RequestedIPAddress())
 			return
 		case dhcpv4.MessageTypeRelease:
 			pool.handleRelease(macAddress.String())
@@ -38,7 +47,17 @@ func RunServer(ctx context.Context, iface string, pool *Pool, cfg *config.Config
 		}
 
 		clientHostname := m.HostName()
-		ip := pool.handleClientRequest(macAddress.String(), clientHostname, cfg)
+		var requested net.IP
+		if msgType == dhcpv4.MessageTypeRequest {
+			requested = m.RequestedIPAddress()
+			if requested == nil {
+				requested = m.ClientIPAddr
+			}
+			if requested == nil || requested.IsUnspecified() {
+				return
+			}
+		}
+		ip := pool.assign(macAddress.String(), clientHostname, cfg, msgType == dhcpv4.MessageTypeDiscover, requested)
 		if ip == nil {
 			return
 		}
@@ -79,6 +98,9 @@ func RunServer(ctx context.Context, iface string, pool *Pool, cfg *config.Config
 
 	var serverError error
 	server, serverError := server4.NewServer(iface, nil, handler)
+	if serverError != nil {
+		return serverError
+	}
 	defer func(server *server4.Server) {
 		err := server.Close()
 		if err != nil {

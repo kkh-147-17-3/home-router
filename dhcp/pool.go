@@ -3,6 +3,7 @@ package dhcp
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"home-router/internal/config"
 	"log"
 	"net"
@@ -36,6 +37,10 @@ type leaseFileData struct {
 }
 
 type Pool struct {
+	offers       map[string]IPLease
+	reserved     map[string]string
+	names        map[string]string
+	declinedAt   map[string]time.Time
 	RangeStart   net.IP
 	RangeEnd     net.IP
 	Leases       map[string]IPLease
@@ -45,10 +50,12 @@ type Pool struct {
 	leaseFile    string
 	lanIface     string
 	mu           sync.RWMutex
+	persist      sync.Mutex
+	probing      map[string]bool
 }
 
 func NewPool(rangeStart, rangeEnd net.IP, leaseFile string, staticLeases []config.StaticLeaseEntry, lanIface string) *Pool {
-	p := &Pool{
+	p := &Pool{probing: make(map[string]bool), offers: make(map[string]IPLease), reserved: make(map[string]string), names: make(map[string]string), declinedAt: make(map[string]time.Time),
 		RangeStart:   rangeStart.To4(),
 		RangeEnd:     rangeEnd.To4(),
 		Leases:       make(map[string]IPLease),
@@ -67,7 +74,8 @@ func NewPool(rangeStart, rangeEnd net.IP, leaseFile string, staticLeases []confi
 			continue
 		}
 		p.StaticLeases[s.MacAddress] = ip
-		p.IPToMAC[ip.String()] = s.MacAddress
+		p.reserved[ip.String()] = s.MacAddress
+		p.names[s.MacAddress] = s.Name
 		log.Printf("[DHCP Pool] 고정 임대 등록: %s → %s (%s)", s.MacAddress, ip, s.Name)
 	}
 
@@ -94,19 +102,25 @@ func (p *Pool) handleRelease(mac string) {
 	p.saveLeases()
 }
 
-func (p *Pool) handleDecline(mac string) {
+func (p *Pool) handleDecline(mac string, requested net.IP) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-
-	lease, ok := p.Leases[mac]
-	if !ok {
+	if requested == nil {
 		return
 	}
-	ipStr := lease.Address.String()
-	log.Printf("[DHCP Pool] DECLINE 처리: MAC=%s, IP=%s → 충돌 IP로 등록", mac, ipStr)
+	lease, active := p.Leases[mac]
+	if !active {
+		lease = p.offers[mac]
+	}
+	if !lease.Address.Equal(requested) || !time.Now().Before(lease.ExpiredAt) {
+		return
+	}
+	ipStr := requested.String()
+	delete(p.offers, mac)
 	delete(p.Leases, mac)
 	delete(p.IPToMAC, ipStr)
 	p.DeclinedIPs[ipStr] = true
+	p.declinedAt[ipStr] = time.Now()
 	p.saveLeases()
 }
 
@@ -121,67 +135,94 @@ func (p *Pool) cleanExpiredLeases() {
 	}
 }
 
-func (p *Pool) handleClientRequest(mac string, hostname string, cfg *config.Config) net.IP {
+func (p *Pool) handleClientRequest(mac, hostname string, cfg *config.Config) net.IP {
+	return p.assign(mac, hostname, cfg, false, nil)
+}
+func (p *Pool) assign(mac, hostname string, cfg *config.Config, offer bool, requested net.IP) net.IP {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-
-	// 만료된 임대 일괄 정리
 	p.cleanExpiredLeases()
-
-	// 1. 고정 임대 확인
-	if staticIP, ok := p.StaticLeases[mac]; ok {
-		// 고정 임대는 만료 없이 최대 lease time으로 설정
-		expiredAt := time.Now().Add(time.Duration(cfg.Dhcp.Server.LeaseTime) * time.Second)
-		p.Leases[mac] = IPLease{staticIP, hostname, expiredAt}
-		p.IPToMAC[staticIP.String()] = mac
-		log.Printf("[DHCP Pool] 고정 임대 반환: MAC=%s, IP=%s", mac, staticIP)
-		p.saveLeases()
-		return staticIP
+	if p.probing[mac] {
+		return nil
 	}
-
-	// 2. 기존 임대 확인 → 만료시간 갱신
-	lease, ok := p.Leases[mac]
-	if ok {
-		lease.ExpiredAt = time.Now().Add(time.Duration(cfg.Dhcp.Server.LeaseTime) * time.Second)
-		if hostname != "" {
-			lease.Hostname = hostname
+	now := time.Now()
+	for k, v := range p.offers {
+		if now.After(v.ExpiredAt) {
+			delete(p.offers, k)
 		}
-		p.Leases[mac] = lease
-		log.Printf("[DHCP Pool] 기존 임대 반환: MAC=%s, IP=%s (만료: %s)", mac, lease.Address, lease.ExpiredAt.Format(time.RFC3339))
-		p.saveLeases()
-		return lease.Address
 	}
-
-	// 3. 새 IP 동적 할당 (ARP 프로브로 실제 사용 여부 확인)
-	arpClient := p.newARPClient()
-	if arpClient != nil {
-		defer arpClient.Close()
+	for k, v := range p.declinedAt {
+		if now.Sub(v) > 10*time.Minute {
+			delete(p.declinedAt, k)
+			delete(p.DeclinedIPs, k)
+		}
 	}
-	for curr := p.RangeStart; curr != nil && bytes.Compare(curr, p.RangeEnd) <= 0; curr = GetNextIP(curr) {
-		if _, ok := p.IPToMAC[curr.String()]; ok {
-			continue
+	usable := func(ip net.IP) bool {
+		k := ip.String()
+		if p.DeclinedIPs[k] || p.reserved[k] != "" && p.reserved[k] != mac || p.IPToMAC[k] != "" && p.IPToMAC[k] != mac {
+			return false
 		}
-		if p.DeclinedIPs[curr.String()] {
-			continue
+		for m, v := range p.offers {
+			if m != mac && v.Address.Equal(ip) {
+				return false
+			}
 		}
-		if arpClient != nil && p.isIPInUse(arpClient, curr) {
-			continue
-		}
-		expiredAt := time.Now().Add(time.Duration(cfg.Dhcp.Server.LeaseTime) * time.Second)
-		allocatedIP := make(net.IP, len(curr))
-		copy(allocatedIP, curr)
-		p.Leases[mac] = IPLease{
-			allocatedIP,
-			hostname,
-			expiredAt,
-		}
-		p.IPToMAC[curr.String()] = mac
-		log.Printf("[DHCP Pool] 새 IP 할당: MAC=%s, IP=%s (만료: %s) [현재 총 %d개 임대]", mac, allocatedIP, expiredAt.Format(time.RFC3339), len(p.Leases))
-		p.saveLeases()
-		return allocatedIP
+		return true
 	}
-	log.Printf("[DHCP Pool] IP 풀 소진: MAC=%s 에 할당할 IP 없음", mac)
-	return nil
+	ip := p.StaticLeases[mac]
+	if ip == nil {
+		ip = p.Leases[mac].Address
+	}
+	if ip == nil {
+		ip = p.offers[mac].Address
+	}
+	if ip == nil {
+		client := p.newARPClient()
+		if client != nil {
+			defer client.Close()
+		}
+		for curr := p.RangeStart; curr != nil && bytes.Compare(curr, p.RangeEnd) <= 0; curr = GetNextIP(curr) {
+			if requested != nil && !curr.Equal(requested) {
+				continue
+			}
+			if !usable(curr) {
+				continue
+			}
+			if client != nil {
+				// Temporarily reserve this address while the network probe runs.
+				p.probing[mac] = true
+				p.offers[mac] = IPLease{curr, hostname, time.Now().Add(time.Minute)}
+				p.mu.Unlock()
+				busy := p.isIPInUse(client, curr)
+				p.mu.Lock()
+				delete(p.probing, mac)
+				if !p.offers[mac].Address.Equal(curr) || p.StaticLeases[mac] != nil {
+					return nil
+				}
+				delete(p.offers, mac)
+				if busy || !usable(curr) {
+					continue
+				}
+			}
+			ip = curr
+			break
+		}
+	}
+	if ip == nil || !usable(ip) || requested != nil && !ip.Equal(requested) {
+		return nil
+	}
+	if offer {
+		p.offers[mac] = IPLease{ip, hostname, time.Now().Add(time.Minute)}
+		return ip
+	}
+	delete(p.offers, mac)
+	if hostname == "" {
+		hostname = p.Leases[mac].Hostname
+	}
+	p.Leases[mac] = IPLease{ip, hostname, time.Now().Add(time.Duration(cfg.Dhcp.Server.LeaseTime) * time.Second)}
+	p.IPToMAC[ip.String()] = mac
+	p.saveLeases()
+	return ip
 }
 
 // loadLeases 는 JSON 파일에서 임대 정보를 복원합니다.
@@ -234,14 +275,15 @@ func (p *Pool) loadLeases() {
 	now := time.Now()
 	restored := 0
 	for _, r := range fileData.Leases {
-		if r.ExpiredAt.Before(now) {
+		r.MAC = config.MAC(r.MAC)
+		if r.MAC == "" || p.Leases[r.MAC].Address != nil || r.ExpiredAt.Before(now) {
 			continue
 		}
 		ip := net.ParseIP(r.IP).To4()
 		if ip == nil {
 			continue
 		}
-		if _, isStatic := p.StaticLeases[r.MAC]; isStatic {
+		if _, isStatic := p.StaticLeases[r.MAC]; isStatic || p.reserved[ip.String()] != "" || p.IPToMAC[ip.String()] != "" || bytes.Compare(ip, p.RangeStart) < 0 || bytes.Compare(ip, p.RangeEnd) > 0 {
 			continue
 		}
 		p.Leases[r.MAC] = IPLease{Address: ip, Hostname: r.Hostname, ExpiredAt: r.ExpiredAt}
@@ -251,6 +293,7 @@ func (p *Pool) loadLeases() {
 
 	for _, ipStr := range fileData.DeclinedIPs {
 		p.DeclinedIPs[ipStr] = true
+		p.declinedAt[ipStr] = time.Now()
 	}
 
 	log.Printf("[DHCP Pool] 임대 복원 완료: %d개, 충돌 IP: %d개 (파일: %s)", restored, len(fileData.DeclinedIPs), p.leaseFile)
@@ -263,6 +306,13 @@ func (p *Pool) saveLeases() {
 		return
 	}
 
+	// Acquire the writer lock before taking a fresh snapshot, so an older
+	// concurrent request cannot overwrite a newer lease file.
+	p.mu.Unlock()
+	defer p.mu.Lock()
+	p.persist.Lock()
+	defer p.persist.Unlock()
+	p.mu.RLock()
 	records := make([]leaseRecord, 0, len(p.Leases))
 	for mac, lease := range p.Leases {
 		if _, isStatic := p.StaticLeases[mac]; isStatic {
@@ -281,6 +331,7 @@ func (p *Pool) saveLeases() {
 		declinedIPs = append(declinedIPs, ip)
 	}
 
+	p.mu.RUnlock()
 	fileData := leaseFileData{
 		Leases:      records,
 		DeclinedIPs: declinedIPs,
@@ -293,13 +344,27 @@ func (p *Pool) saveLeases() {
 	}
 
 	dir := filepath.Dir(p.leaseFile)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		log.Printf("[DHCP Pool] 임대 디렉토리 생성 실패: %v", err)
 		return
 	}
 
-	if err := os.WriteFile(p.leaseFile, data, 0644); err != nil {
-		log.Printf("[DHCP Pool] 임대 파일 저장 실패: %v", err)
+	f, err := os.CreateTemp(dir, "leases-*")
+	if err == nil {
+		defer os.Remove(f.Name())
+		_, err = f.Write(data)
+		if err == nil {
+			err = f.Sync()
+		}
+		if e := f.Close(); err == nil {
+			err = e
+		}
+		if err == nil {
+			err = os.Rename(f.Name(), p.leaseFile)
+		}
+	}
+	if err != nil {
+		log.Printf("[DHCP] save failed: %v", err)
 	}
 }
 
@@ -345,11 +410,11 @@ type LeaseInfo struct {
 
 // PoolInfoResponse 는 풀 설정 정보 응답 구조체
 type PoolInfoResponse struct {
-	RangeStart    string `json:"rangeStart"`
-	RangeEnd      string `json:"rangeEnd"`
-	TotalLeases   int    `json:"totalLeases"`
-	StaticLeases  int    `json:"staticLeases"`
-	DeclinedIPs   int    `json:"declinedIps"`
+	RangeStart   string `json:"rangeStart"`
+	RangeEnd     string `json:"rangeEnd"`
+	TotalLeases  int    `json:"totalLeases"`
+	StaticLeases int    `json:"staticLeases"`
+	DeclinedIPs  int    `json:"declinedIps"`
 }
 
 // ActiveLeases 는 전체 임대 스냅샷을 반환합니다.
@@ -359,6 +424,9 @@ func (p *Pool) ActiveLeases() []LeaseInfo {
 
 	result := make([]LeaseInfo, 0, len(p.Leases))
 	for mac, lease := range p.Leases {
+		if time.Now().After(lease.ExpiredAt) {
+			continue
+		}
 		_, isStatic := p.StaticLeases[mac]
 		result = append(result, LeaseInfo{
 			MAC:       mac,
@@ -376,10 +444,16 @@ func (p *Pool) PoolInfo() PoolInfoResponse {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
+	n := 0
+	for _, l := range p.Leases {
+		if time.Now().Before(l.ExpiredAt) {
+			n++
+		}
+	}
 	return PoolInfoResponse{
 		RangeStart:   p.RangeStart.String(),
 		RangeEnd:     p.RangeEnd.String(),
-		TotalLeases:  len(p.Leases),
+		TotalLeases:  n,
 		StaticLeases: len(p.StaticLeases),
 		DeclinedIPs:  len(p.DeclinedIPs),
 	}
@@ -393,58 +467,62 @@ func (p *Pool) StaticLeaseList() []LeaseInfo {
 	result := make([]LeaseInfo, 0, len(p.StaticLeases))
 	for mac, ip := range p.StaticLeases {
 		result = append(result, LeaseInfo{
-			MAC:    mac,
-			IP:     ip.String(),
+			MAC: mac,
+			IP:  ip.String(), Hostname: p.names[mac],
 			Static: true,
 		})
 	}
 	return result
 }
 
-// AddStaticLease 는 정적 임대를 추가합니다.
-func (p *Pool) AddStaticLease(name, mac string, ip net.IP) {
+func (p *Pool) UpdateStatic(next *config.Config) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-
-	p.StaticLeases[mac] = ip.To4()
-	p.IPToMAC[ip.String()] = mac
-	log.Printf("[DHCP Pool] 정적 임대 추가: %s → %s (%s)", mac, ip, name)
-}
-
-// RemoveStaticLease 는 정적 임대를 삭제합니다.
-func (p *Pool) RemoveStaticLease(mac string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if ip, ok := p.StaticLeases[mac]; ok {
-		delete(p.IPToMAC, ip.String())
-		delete(p.StaticLeases, mac)
-		delete(p.Leases, mac)
-		log.Printf("[DHCP Pool] 정적 임대 삭제: %s", mac)
-	}
-}
-
-func GetNextIP(ip net.IP) net.IP {
-	src := ip.To4()
-	next := make(net.IP, 4)
-	copy(next, src)
-
-	newVal := int16(next[3]) + 1
-	if newVal >= 255 {
-		next[2]++
-		next[3] = 0
-	} else {
-		next[3] = byte(newVal)
-	}
-	for i := 2; i >= 0; i-- {
-		if next[i] >= 255 {
-			if i == 0 {
-				return nil
+	p.cleanExpiredLeases()
+	for _, s := range next.Dhcp.StaticLeases {
+		if owner := p.IPToMAC[s.IP]; owner != "" && owner != s.MacAddress {
+			return fmt.Errorf("IP already leased")
+		}
+		if l, ok := p.Leases[s.MacAddress]; ok && l.Address.String() != s.IP {
+			return fmt.Errorf("MAC already leased")
+		}
+		for mac, o := range p.offers {
+			if mac != s.MacAddress && o.Address.String() == s.IP && o.ExpiredAt.After(time.Now()) {
+				return fmt.Errorf("IP already offered")
 			}
-			next[i-1]++
-			next[i] = 0
 		}
 	}
+	if err := next.Save(); err != nil {
+		return fmt.Errorf("settings not saved")
+	}
+	p.StaticLeases = map[string]net.IP{}
+	p.names = map[string]string{}
+	p.reserved = map[string]string{}
+	for _, s := range next.Dhcp.StaticLeases {
+		p.StaticLeases[s.MacAddress] = net.ParseIP(s.IP).To4()
+		p.names[s.MacAddress] = s.Name
+		p.reserved[s.IP] = s.MacAddress
+	}
+	return nil
+}
+func GetNextIP(ip net.IP) net.IP {
+	if a, ok := netip.AddrFromSlice(ip.To4()); ok {
+		return a.Next().AsSlice()
+	}
+	return nil
+}
 
-	return next
+// Label resolves the lease at observation time instead of using a later tenant.
+func (p *Pool) Label(ip string) string {
+	if !p.mu.TryRLock() {
+		return ""
+	}
+	defer p.mu.RUnlock()
+	if mac := p.reserved[ip]; mac != "" {
+		return p.names[mac]
+	}
+	if l, ok := p.Leases[p.IPToMAC[ip]]; ok && l.ExpiredAt.After(time.Now()) {
+		return l.Hostname
+	}
+	return ""
 }

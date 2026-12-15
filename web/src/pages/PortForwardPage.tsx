@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import { Table, Button, Popconfirm, message, Space } from 'antd'
 import { PlusOutlined, DeleteOutlined, ReloadOutlined } from '@ant-design/icons'
 import { usePolling } from '../hooks/usePolling'
-import { getPortForwards, removePortForward } from '../api/client'
+import { getPortForwards, removePortForward, portForwardError } from '../api/client'
 import type { PortForward } from '../api/types'
 import AddPortForwardModal from '../components/nat/AddPortForwardModal'
 
@@ -16,8 +16,8 @@ export default function PortForwardPage() {
       await removePortForward(name)
       message.success('Port forward removed')
       refresh()
-    } catch {
-      message.error('Failed to remove port forward')
+    } catch (error) {
+      message.error(portForwardError(error), 8)
     }
   }
 

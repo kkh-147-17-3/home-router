@@ -1,0 +1,44 @@
+# Replace both MACs. Validate with home-router -config config.yml -check first.
+network:
+  wan:
+    mac_address: "02:00:00:00:00:01"
+  lan:
+    mac_address: "02:00:00:00:00:02"
+    subnet: "192.168.1.1/24"
+dhcp:
+  server:
+    range_start: "192.168.1.50"
+    range_end: "192.168.1.240"
+    gateway: "192.168.1.1"
+    dns: "192.168.1.1"
+    lease_time: 86400
+  lease_file: /var/lib/home-router/leases.json
+  static_leases: []
+dns:
+  enabled: true
+  listen: "192.168.1.1:53"
+  upstream: ["1.1.1.1", "8.8.8.8"]
+  blocklists: []
+  whitelist: []
+  cache_size: 10000
+  log_size: 10000
+web:
+  # Set a bcrypt hash and install a LAN TLS certificate before enabling.
+  enabled: false
+  listen: "192.168.1.1:8443"
+  cert_file: /etc/home-router/tls.crt
+  key_file: /etc/home-router/tls.key
+  password_hash: ""
+monitor:
+  enabled: true
+  deep_inspect: false
+  trusted_proxies: []
+  log_size: 10000
+  database: /var/lib/home-router/events.db
+  retention_days: 7
+  max_mb: 128
+  geoip_db: "" # bundled DB-IP Lite
+ddns:
+  enabled: false
+  allowed_hosts: []
+port_forwarding: []

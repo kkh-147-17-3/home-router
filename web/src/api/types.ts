@@ -25,6 +25,10 @@ export interface PoolInfo {
 }
 
 export interface QueryEntry {
+  clientName?: string
+  eventId: string
+  rcode?: string
+  stale?: boolean
   timestamp: string
   clientIp: string
   domain: string
@@ -59,6 +63,8 @@ export interface CacheStats {
 }
 
 export interface BlockerStats {
+  failed: boolean
+  lastSuccess: string
   totalDomains: number
   sources: number
   whitelist: number
@@ -110,6 +116,11 @@ export interface LogEntry {
 
 // DDNS
 export interface DDNSStatus {
+  zoneId?: string
+  recordId?: string
+  proxied?: boolean
+  lastSuccessIp?: string
+  lastSuccess?: string
   enabled: boolean
   provider: string
   domain: string
@@ -131,6 +142,12 @@ export interface DDNSConfigRequest {
 
 // Monitor
 export interface AccessEntry {
+  eventId: string
+  sourcePort: number
+  service?: string
+  ingestedAt: string
+  kind: 'wan' | 'request'
+  peerIp?: string
   timestamp: string
   sourceIp: string
   country?: string
@@ -157,6 +174,7 @@ export interface AccessStats {
 
 // Traffic
 export interface ConnEntry {
+  bytesMissing?: boolean
   protocol: string
   state: string
   srcIp: string
@@ -170,6 +188,7 @@ export interface ConnEntry {
 }
 
 export interface EndpointStat {
+  bytesMissing?: boolean
   ip: string
   domain?: string
   org?: string
@@ -181,6 +200,7 @@ export interface EndpointStat {
 }
 
 export interface HostTraffic {
+  bytesMissing?: boolean
   ip: string
   hostname?: string
   bytesSent: number
@@ -190,6 +210,7 @@ export interface HostTraffic {
 }
 
 export interface TrafficSummary {
+  bytesMissing?: boolean
   totalSent: number
   totalRecv: number
   totalConnections: number
