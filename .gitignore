@@ -3,3 +3,4 @@ home-router
 web/node_modules/
 web/dist/
 config.yml
+web/.build.sha256

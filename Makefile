@@ -1,11 +1,14 @@
-.PHONY: build build-web check deploy restart stop status dev-web dev-api
+.PHONY: build build-web build-web-if-needed check deploy restart stop status dev-web dev-api
 
 export PATH := /usr/local/go/bin:$(PATH)
 
 build-web:
-	cd web && npm ci && npm run build
+	node web/build.mjs --force
 
-build: build-web
+build-web-if-needed:
+	node web/build.mjs
+
+build: build-web-if-needed
 	go build -o home-router .
 
 dev-web:
@@ -15,6 +18,7 @@ dev-api:
 	go run .
 
 check: build
+	node --test web/build.test.mjs
 	go vet ./...
 	go test ./...
 	./home-router -check -config config.example.yml

@@ -88,6 +88,9 @@ WAN IP·활성 임대 수·DNS 질의 수·차단율을 통계 카드로 요약�
 ![DHCP](docs/screenshots/dhcp.png)
 
 ### DNS
+
+[서비스별 광고 차단](docs/ad-filtering.md)은 **DNS → Blocklists**에서 관리합니다. 기존 설정에 `dns.ad_filters`가 없으면 카카오톡·다음과 네이버 필터를 기본으로 켭니다. 모든 내장 필터를 끄려면 `ad_filters: []`를 지정하세요. 일반 웹·앱 광고 필터는 선택 사항입니다.
+
 질의 로그(검색·필터) / 통계(캐시·차단) / 차단 목록 / 화이트리스트 탭. 광고 차단 효과와 캐시 히트율을 확인할 수 있습니다.
 
 ![DNS](docs/screenshots/dns.png)
@@ -154,6 +157,10 @@ web/           — React 프론트엔드 (Vite + Ant Design)
 - Linux, systemd, iptables와 iptables-restore, WAN/LAN 인터페이스 2개
 - Go 1.26.1 이상과 Node.js 22 이상, npm
 - 운영 시 root 권한. WAN 관측에는 커널 로그와 journalctl, 송신량에는 바이트 집계가 활성화된 nf_conntrack 및 `/proc/net/nf_conntrack` 또는 `conntrack` 명령이 필요합니다.
+
+### 프론트엔드 빌드 재사용
+
+`make build`와 `make deploy`는 처음 한 번 웹 UI를 빌드하고 이후에는 프론트엔드 입력과 `web/dist` 파일의 SHA-256을 확인합니다. 소스·의존성·빌드 설정·환경 변수(`VITE_*`, `NODE_ENV`)가 같고 결과물이 온전하면 `npm ci`와 `npm run build`를 생략합니다. Go 빌드와 배포 전 설정 검사는 계속 실행됩니다. `web/.build.sha256`이 없거나 번들이 손상되면 다시 빌드합니다. 강제로 웹을 다시 빌드하려면 `make build-web`을 실행하세요.
 
 ### 신규 설치 및 업그레이드
 
