@@ -1,5 +1,6 @@
+import DNSResultTag from './DNSResultTag'
 import { useState, useCallback } from 'react'
-import { Table, Tag, Input, Switch, Space, Button } from 'antd'
+import { Table, Input, Switch, Space, Button } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import { usePolling } from '../../hooks/usePolling'
 import { getDNSQueryLog } from '../../api/client'
@@ -42,14 +43,8 @@ export default function QueryLogTable() {
     {
       title: 'Status',
       key: 'status',
-      width: 100,
-      render: (_: unknown, r: QueryEntry) => {
-        if (r.blocked) return <Tag color="red">Blocked</Tag>
-        if (r.stale) return <Tag color="orange">Stale</Tag>
-        if (r.rcode && r.rcode !== 'NOERROR') return <Tag>{r.rcode}</Tag>
-        if (r.cached) return <Tag color="blue">Cached</Tag>
-        return <Tag color="green">Allowed</Tag>
-      },
+      width: 155,
+      render: (_: unknown, entry: QueryEntry) => <DNSResultTag entry={entry} />,
     },
     {
       title: 'Time (ms)',

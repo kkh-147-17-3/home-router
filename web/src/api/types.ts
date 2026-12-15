@@ -25,6 +25,7 @@ export interface PoolInfo {
 }
 
 export interface QueryEntry {
+  blockReason?: string
   clientName?: string
   eventId: string
   rcode?: string
@@ -62,7 +63,15 @@ export interface CacheStats {
   hitRatio: number
 }
 
+export interface DNSFilter {
+  id: string
+  name: string
+  domains: string[]
+  enabled: boolean
+}
+
 export interface BlockerStats {
+  filters: DNSFilter[]
   failed: boolean
   lastSuccess: string
   totalDomains: number

@@ -90,6 +90,9 @@ export const getDNSCacheStats = () => api.get<CacheStats>('/dns/cache/stats').th
 
 export const getDNSBlockerStats = () => api.get<BlockerStats>('/dns/blocker/stats').then((r) => r.data)
 
+export const setDNSFilter = (id: string, enabled: boolean) =>
+  api.post<BlockerStats>('/dns/blocker/filters', { id, enabled }).then((r) => r.data)
+
 export const reloadBlocker = () => api.post('/dns/blocker/reload')
 
 export const getWhitelist = () =>

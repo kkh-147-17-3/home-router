@@ -14,7 +14,11 @@ export default function DNSPage() {
   const fetchWhitelist = useCallback(() => getWhitelist(), [])
   const { data: stats, loading, error } = usePolling(fetchStats, 10000)
   const { data: cacheStats } = usePolling(fetchCache, 10000)
-  const { data: blockerStats } = usePolling(fetchBlocker, 10000)
+  const {
+    data: blockerStats,
+    refresh: refreshBlocker,
+    error: blockerError,
+  } = usePolling(fetchBlocker, 10000)
   const { data: whitelist, refresh: refreshWhitelist } = usePolling(fetchWhitelist, 30000)
   const [tab, setTab] = useState('querylog')
 
@@ -26,7 +30,7 @@ export default function DNSPage() {
       {blockerStats?.failed && (
         <div role="alert">Blocklist update failed · Last successful list retained</div>
       )}
-      {blockerStats && (
+      {blockerStats && blockerStats.sources > 0 && (
         <div>
           Last successful reload ·{' '}
           {blockerStats.lastSuccess.startsWith('0001')
@@ -50,14 +54,19 @@ export default function DNSPage() {
           {
             key: 'blocklist',
             label: 'Blocklists',
-            children: <BlocklistView sources={whitelist?.sources || []} />,
+            children: (
+              <BlocklistView
+                sources={whitelist?.sources || []}
+                filters={blockerStats?.filters}
+                onRefresh={refreshBlocker}
+                error={blockerError}
+              />
+            ),
           },
           {
             key: 'whitelist',
             label: 'Whitelist',
-            children: (
-              <WhitelistTable entries={whitelist?.entries || []} onRefresh={refreshWhitelist} />
-            ),
+            children: <WhitelistTable entries={whitelist?.entries || []} onRefresh={refreshWhitelist} />,
           },
         ]}
       />

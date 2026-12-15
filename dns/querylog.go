@@ -9,6 +9,7 @@ import (
 
 type QueryEntry struct {
 	history.Event
+	BlockReason  string    `json:"blockReason,omitempty"`
 	ClientName   string    `json:"clientName,omitempty"`
 	Rcode        string    `json:"rcode"`
 	Stale        bool      `json:"stale"`

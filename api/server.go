@@ -99,6 +99,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/dns/querylog", s.auth(s.handleDNSQueryLog))
 	mux.HandleFunc("GET /api/dns/cache/stats", s.auth(s.handleDNSCacheStats))
 	mux.HandleFunc("GET /api/dns/blocker/stats", s.auth(s.handleDNSBlockerStats))
+	mux.HandleFunc("POST /api/dns/blocker/filters", s.auth(s.handleDNSFilter))
 	mux.HandleFunc("POST /api/dns/blocker/reload", s.auth(s.handleDNSBlockerReload))
 	mux.HandleFunc("GET /api/dns/blocker/whitelist", s.auth(s.handleDNSWhitelist))
 	mux.HandleFunc("POST /api/dns/blocker/whitelist", s.auth(s.handleDNSAddWhitelist))

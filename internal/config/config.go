@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
+	"home-router/internal/adfilter"
 	"io"
 	"net"
 	"net/netip"
@@ -46,6 +47,7 @@ type Config struct {
 		Listen     string   `yaml:"listen"`
 		Upstream   []string `yaml:"upstream"`
 		Blocklists []string `yaml:"blocklists"`
+		AdFilters  []string `yaml:"ad_filters"`
 		Whitelist  []string `yaml:"whitelist"`
 		CacheSize  int      `yaml:"cache_size"`
 		LogSize    int      `yaml:"log_size"`
@@ -107,6 +109,7 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	var c Config
+	c.Dns.AdFilters = []string{"kakao", "naver"}
 	decoder := yaml.NewDecoder(bytes.NewReader(b))
 	decoder.KnownFields(true)
 	if err = decoder.Decode(&c); err != nil {
@@ -133,6 +136,7 @@ func (c *Config) Clone() *Config {
 	d := *c
 	d.PortForwarding = append([]PortForwardEntry(nil), c.PortForwarding...)
 	d.Dhcp.StaticLeases = append([]StaticLeaseEntry(nil), c.Dhcp.StaticLeases...)
+	d.Dns.AdFilters = append([]string{}, c.Dns.AdFilters...)
 	d.Dns.Whitelist = append([]string(nil), c.Dns.Whitelist...)
 	return &d
 }
@@ -281,6 +285,12 @@ func (c *Config) Validate() error {
 		}
 	}
 	c.Dns.Whitelist = list
+	for _, id := range c.Dns.AdFilters {
+		if !adfilter.Known(id) || seen["filter:"+id] {
+			return bad("dns.ad_filters")
+		}
+		seen["filter:"+id] = true
+	}
 	x := c.Ddns
 	if !x.Enabled {
 		return nil

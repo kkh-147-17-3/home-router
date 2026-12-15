@@ -100,7 +100,8 @@ func (s *Server) handleQuery(w dns.ResponseWriter, r *dns.Msg) {
 	entry := QueryEntry{ClientIP: clientIP, Domain: domain, QueryType: qtype}
 	var msg *dns.Msg
 	cacheable := q.Qclass == dns.ClassINET && r.IsEdns0() == nil && !r.CheckingDisabled
-	if s.Blocker.IsBlocked(domain) {
+	if reason := s.Blocker.BlockReason(domain); reason != "" {
+		entry.BlockReason = reason
 		msg = s.blockedResponse(r)
 		entry.Blocked = true
 	} else {

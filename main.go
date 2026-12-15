@@ -107,6 +107,7 @@ func main() {
 	if cfg.Dns.Enabled {
 		log.Println("[4/7] DNS 서버 시작 중...")
 		dnsBlocker = hdns.NewBlocker(cfg.Dns.Blocklists, cfg.Dns.Whitelist, filepath.Join(filepath.Dir(cfg.Monitor.Database), "blocklist"))
+		dnsBlocker.SetAdFilters(cfg.Dns.AdFilters)
 		dnsCache = hdns.NewCache(cfg.Dns.CacheSize)
 		dnsQueryLog = hdns.NewQueryLog(cfg.Dns.LogSize)
 		dnsQueryLog.Store = store

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"home-router/internal/adfilter"
 	"home-router/internal/config"
 	"io"
 	"log"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,15 +23,16 @@ import (
 
 type Blocker struct {
 	domains   map[string]bool
+	presets   map[string]string
+	enabled   []string
 	whitelist map[string]bool
 	sources   []string
 	mu        sync.RWMutex
 
-	TotalDomains int
-	reload       sync.Mutex
-	cachePath    string
-	lastSuccess  time.Time
-	failed       bool
+	reload      sync.Mutex
+	cachePath   string
+	lastSuccess time.Time
+	failed      bool
 }
 
 func NewBlocker(sources []string, whitelist []string, paths ...string) *Blocker {
@@ -51,7 +54,6 @@ func NewBlocker(sources []string, whitelist []string, paths ...string) *Blocker 
 			var d map[string]bool
 			if json.Unmarshal(raw, &d) == nil && len(d) > 0 {
 				b.domains = d
-				b.TotalDomains = len(d)
 				if info, e := os.Stat(b.cachePath); e == nil {
 					b.lastSuccess = info.ModTime()
 				}
@@ -63,30 +65,47 @@ func NewBlocker(sources []string, whitelist []string, paths ...string) *Blocker 
 	return b
 }
 
-func (b *Blocker) IsBlocked(domain string) bool {
-	domain = normalizeDomain(domain)
+// Built-in filters stay available before WAN startup and across failed reloads.
+func (b *Blocker) SetAdFilters(ids []string) {
+	presets := map[string]string{}
+	for _, g := range adfilter.Groups {
+		if slices.Contains(ids, g.ID) {
+			for _, domain := range g.Domains {
+				presets[domain] = g.ID
+			}
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.presets = presets
+	b.enabled = slices.Clone(ids)
+}
 
+func (b *Blocker) IsBlocked(domain string) bool { return b.BlockReason(domain) != "" }
+
+// BlockReason returns the matching filter ID. An explicit whitelist entry
+// also exempts its subdomains, including more specific preset rules.
+func (b *Blocker) BlockReason(domain string) string {
+	domain = normalizeDomain(domain)
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-
-	// 화이트리스트 우선 확인
-	if b.whitelist[domain] {
-		return false
-	}
-
-	// 정확한 도메인 매칭 + 상위 도메인 매칭
-	parts := strings.Split(domain, ".")
-	for i := range parts {
-		candidate := strings.Join(parts[i:], ".")
-		if b.whitelist[candidate] {
-			return false
+	reason := ""
+	for {
+		if b.whitelist[domain] {
+			return ""
 		}
-		if b.domains[candidate] {
-			return true
+		if reason == "" {
+			reason = b.presets[domain]
+			if reason == "" && b.domains[domain] {
+				reason = "custom"
+			}
 		}
+		_, parent, ok := strings.Cut(domain, ".")
+		if !ok {
+			return reason
+		}
+		domain = parent
 	}
-
-	return false
 }
 
 func (b *Blocker) Run(ctx context.Context) {
@@ -150,7 +169,7 @@ func (b *Blocker) Reload() (err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.domains = domains
-	b.TotalDomains = len(domains)
+
 	b.lastSuccess = time.Now()
 	return nil
 }
@@ -159,19 +178,34 @@ func (b *Blocker) Stats() BlockerStats {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
-	return BlockerStats{Failed: b.failed, LastSuccess: b.lastSuccess,
-		TotalDomains: len(b.domains),
+	total := len(b.domains)
+	for d := range b.presets {
+		if !b.domains[d] {
+			total++
+		}
+	}
+	groups := make([]FilterStatus, 0, len(adfilter.Groups))
+	for _, g := range adfilter.Groups {
+		groups = append(groups, FilterStatus{Group: g, Enabled: slices.Contains(b.enabled, g.ID)})
+	}
+	return BlockerStats{Filters: groups, Failed: b.failed, LastSuccess: b.lastSuccess,
+		TotalDomains: total,
 		Sources:      len(b.sources),
 		Whitelist:    len(b.whitelist),
 	}
 }
 
+type FilterStatus struct {
+	adfilter.Group
+	Enabled bool `json:"enabled"`
+}
 type BlockerStats struct {
-	Failed       bool      `json:"failed"`
-	LastSuccess  time.Time `json:"lastSuccess"`
-	TotalDomains int       `json:"totalDomains"`
-	Sources      int       `json:"sources"`
-	Whitelist    int       `json:"whitelist"`
+	Filters      []FilterStatus `json:"filters"`
+	Failed       bool           `json:"failed"`
+	LastSuccess  time.Time      `json:"lastSuccess"`
+	TotalDomains int            `json:"totalDomains"`
+	Sources      int            `json:"sources"`
+	Whitelist    int            `json:"whitelist"`
 }
 
 // AddWhitelist 는 화이트리스트에 도메인을 추가합니다.

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	hdns "home-router/dns"
+	"home-router/internal/adfilter"
 	"home-router/internal/config"
 	"net/http"
 	"slices"
@@ -69,6 +70,34 @@ func (s *Server) handleDNSBlockerStats(w http.ResponseWriter, r *http.Request) {
 	if s.blocker == nil {
 		http.Error(w, `{"error":"dns not enabled"}`, http.StatusServiceUnavailable)
 		return
+	}
+	writeJSON(w, s.blocker.Stats())
+}
+
+func (s *Server) handleDNSFilter(w http.ResponseWriter, r *http.Request) {
+	if s.blocker == nil {
+		http.Error(w, "DNS not enabled", http.StatusServiceUnavailable)
+		return
+	}
+	var req struct {
+		ID      string `json:"id"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Enabled == nil || !adfilter.Known(req.ID) {
+		http.Error(w, "invalid DNS filter", http.StatusBadRequest)
+		return
+	}
+	next := s.cfg.Clone()
+	if slices.Contains(next.Dns.AdFilters, req.ID) != *req.Enabled {
+		if *req.Enabled {
+			next.Dns.AdFilters = append(next.Dns.AdFilters, req.ID)
+		} else {
+			next.Dns.AdFilters = slices.DeleteFunc(next.Dns.AdFilters, func(id string) bool { return id == req.ID })
+		}
+		if !s.commit(w, next) {
+			return
+		}
+		s.blocker.SetAdFilters(next.Dns.AdFilters)
 	}
 	writeJSON(w, s.blocker.Stats())
 }

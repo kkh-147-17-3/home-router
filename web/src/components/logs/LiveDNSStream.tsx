@@ -1,3 +1,4 @@
+import DNSResultTag from '../dns/DNSResultTag'
 import { useState, useRef, useEffect } from 'react'
 import { Table, Button, Space, Switch, Tag } from 'antd'
 import { PauseOutlined, CaretRightOutlined, ClearOutlined } from '@ant-design/icons'
@@ -40,14 +41,8 @@ export default function LiveDNSStream() {
     {
       title: 'Status',
       key: 'status',
-      width: 90,
-      render: (_: unknown, r: QueryEntry) => {
-        if (r.blocked) return <Tag color="red">Blocked</Tag>
-        if (r.stale) return <Tag color="orange">Stale</Tag>
-        if (r.rcode && r.rcode !== 'NOERROR') return <Tag>{r.rcode}</Tag>
-        if (r.cached) return <Tag color="blue">Cached</Tag>
-        return <Tag color="green">OK</Tag>
-      },
+      width: 155,
+      render: (_: unknown, entry: QueryEntry) => <DNSResultTag entry={entry} />,
     },
   ]
 

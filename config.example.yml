@@ -18,6 +18,8 @@ dns:
   enabled: true
   listen: "192.168.1.1:53"
   upstream: ["1.1.1.1", "8.8.8.8"]
+  # Built-in advertising DNS filters. Use [] to disable all, or add "general".
+  ad_filters: ["kakao", "naver"]
   blocklists: []
   whitelist: []
   cache_size: 10000

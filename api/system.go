@@ -24,7 +24,7 @@ func (s *Server) handleSystemConfig(w http.ResponseWriter, r *http.Request) {
 	c := s.cfg
 	data, err := yaml.Marshal(map[string]any{
 		"network": c.Network, "dhcp": c.Dhcp, "port_forwarding": c.PortForwarding,
-		"dns":     map[string]any{"enabled": c.Dns.Enabled, "listen": c.Dns.Listen, "upstream": c.Dns.Upstream, "whitelist": c.Dns.Whitelist, "blocklist_count": len(c.Dns.Blocklists)},
+		"dns":     map[string]any{"enabled": c.Dns.Enabled, "listen": c.Dns.Listen, "upstream": c.Dns.Upstream, "whitelist": c.Dns.Whitelist, "blocklist_count": len(c.Dns.Blocklists), "ad_filters": c.Dns.AdFilters},
 		"web":     map[string]any{"enabled": c.Web.Enabled, "listen": c.Web.Listen, "tls": true},
 		"ddns":    map[string]any{"enabled": c.Ddns.Enabled, "provider": c.Ddns.Provider, "domain": c.Ddns.Domain, "token_configured": c.Ddns.Token != ""},
 		"monitor": c.Monitor,
