@@ -36,7 +36,7 @@ export default function LiveDNSStream() {
       render: (v: string) => new Date(v).toLocaleTimeString(),
     },
     { title: 'Client', dataIndex: 'clientIp', key: 'client', width: 130 },
-    { title: 'Domain', dataIndex: 'domain', key: 'domain', ellipsis: true },
+    { title: 'Domain', dataIndex: 'domain', key: 'domain', className: 'break-all' },
     { title: 'Type', dataIndex: 'queryType', key: 'type', width: 60 },
     {
       title: 'Status',
@@ -71,7 +71,7 @@ export default function LiveDNSStream() {
         rowKey={(_, i) => String(i)}
         size="small"
         pagination={false}
-        scroll={{ y: 'calc(100vh - 300px)' }}
+        scroll={{ x: 700, y: 'calc(100vh - 300px)' }}
         rowClassName={(r) => (r.blocked ? 'bg-red-50' : '')}
       />
     </div>

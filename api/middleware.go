@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"home-router/internal/history"
+	"home-router/internal/security"
 	"log"
 	"mime"
 	"net"
@@ -16,8 +18,10 @@ import (
 )
 
 type session struct {
-	expires, idle time.Time
-	done          chan struct{}
+	ref, peer       string
+	created, active time.Time
+	expires, idle   time.Time
+	done            chan struct{}
 }
 type attempt struct {
 	count int
@@ -40,7 +44,7 @@ func (s *Server) protect(next http.Handler) http.Handler {
 				}
 			}
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/sse/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/sse/") && !strings.HasPrefix(r.URL.Path, "/api/security/") {
 			if r.Method == "POST" || r.Method == "DELETE" {
 				s.cfgMu.Lock()
 				defer s.cfgMu.Unlock()
@@ -55,8 +59,11 @@ func (s *Server) protect(next http.Handler) http.Handler {
 func (s *Server) prune(now time.Time) {
 	for k, v := range s.sessions {
 		if !now.Before(v.expires) || !now.Before(v.idle) {
-			close(v.done)
-			delete(s.sessions, k)
+			why := "idle"
+			if !now.Before(v.expires) {
+				why = "absolute"
+			}
+			s.endSession(k, v, "auth.expired", why, v.ref)
 		}
 	}
 	for k, v := range s.attempts {
@@ -76,6 +83,7 @@ func (s *Server) lookup(r *http.Request, touch bool) (session, bool) {
 	s.prune(now)
 	v, ok := s.sessions[cookie.Value]
 	if ok && touch {
+		v.active = now
 		v.idle = now.Add(30 * time.Minute)
 		s.sessions[cookie.Value] = v
 	}
@@ -119,8 +127,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	c, _ := r.Cookie("session")
 	s.sessMu.Lock()
 	if v, ok := s.sessions[c.Value]; ok {
-		close(v.done)
-		delete(s.sessions, c.Value)
+		s.endSession(c.Value, v, "auth.logout", "success", v.ref)
 	}
 	s.sessMu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "session", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
@@ -137,14 +144,24 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	s.sessMu.Lock()
 	s.prune(now)
 	a := s.attempts[ip]
-	limited := a.count >= 5 || len(s.attempts) >= 4096 || len(s.sessions) >= 32
+	limit := ""
+	switch {
+	case a.count >= 5:
+		limit = "ip_limit"
+	case len(s.sessions) >= 32:
+		limit = "session_limit"
+	case len(s.attempts) >= 4096:
+		limit = "attempt_limit"
+	}
 	s.sessMu.Unlock()
-	if limited {
+	if limit != "" {
+		s.journal.TryRecord(security.Event{Kind: "auth.limited", Peer: ip, Outcome: limit})
 		http.Error(w, "try later", 429)
 		return
 	}
 	var req loginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Password == "" {
+		s.journal.TryRecord(security.Event{Kind: "auth.invalid", Peer: ip, Outcome: "invalid_request"})
 		http.Error(w, `{"error":"invalid request"}`, http.StatusBadRequest)
 		return
 	}
@@ -157,6 +174,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		a.count++
 		s.attempts[ip] = a
 		s.sessMu.Unlock()
+		s.journal.TryRecord(security.Event{Kind: "auth.failure", Peer: ip, Outcome: "invalid_password"})
 		log.Printf("[auth] failure peer=%s", ip)
 		http.Error(w, `{"error":"invalid password"}`, http.StatusUnauthorized)
 		return
@@ -166,9 +184,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	token := generateToken()
 	s.sessMu.Lock()
 	delete(s.attempts, ip)
-	s.sessions[token] = session{now.Add(24 * time.Hour), now.Add(30 * time.Minute), make(chan struct{})}
-	log.Printf("[auth] success peer=%s", ip)
+	ref := history.NewEvent().ID
+	s.sessions[token] = session{ref: ref, peer: ip, created: now, active: now, expires: now.Add(24 * time.Hour), idle: now.Add(30 * time.Minute), done: make(chan struct{})}
 	s.sessMu.Unlock()
+	s.journal.TryRecord(security.Event{Kind: "auth.success", Peer: ip, Session: ref, Outcome: "success"})
+	log.Printf("[auth] success peer=%s", ip)
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     "session",
@@ -196,4 +216,26 @@ func generateToken() string {
 func writeJSON(w http.ResponseWriter, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(data)
+}
+
+// Call with sessMu held. The journal only enqueues, it never waits for SQLite.
+func (s *Server) endSession(key string, v session, kind, outcome, actor string) {
+	s.removeSession(key, v)
+	s.journal.TryRecord(security.Event{Kind: kind, Session: actor, Target: v.ref, Peer: v.peer, Outcome: outcome})
+}
+
+// removeSession must be called once under sessMu for an existing session.
+func (s *Server) removeSession(key string, v session) {
+	delete(s.sessions, key)
+	close(v.done)
+}
+
+func (s *Server) audit(r *http.Request, e security.Event) {
+	if s.journal == nil {
+		return
+	}
+	v, _ := s.lookup(r, false)
+	e.Session = v.ref
+	e.Peer, _, _ = net.SplitHostPort(r.RemoteAddr)
+	s.journal.TryRecord(e)
 }

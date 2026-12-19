@@ -122,6 +122,7 @@ func (w *Watcher) runJournalctl(ctx context.Context) error {
 		line := scanner.Text()
 		if entry, ok := parseLine(line); ok {
 			geo := w.geoCache.Lookup(entry.SourceIP)
+			entry.SharedProxy = w.geoCache.Trusted(entry.SourceIP)
 			entry.Country = geo.Country
 			entry.CountryCode = geo.CountryCode
 			entry.Org = geo.Org

@@ -8,6 +8,7 @@ import (
 	hdns "home-router/dns"
 	"home-router/internal/config"
 	"home-router/internal/history"
+	"home-router/internal/security"
 	"home-router/monitor"
 	"io/fs"
 	"log"
@@ -17,29 +18,31 @@ import (
 )
 
 type Server struct {
-	pool          *dhcp.Pool
-	cache         *hdns.Cache
-	queryLog      *hdns.QueryLog
-	blocker       *hdns.Blocker
-	dnsServer     *hdns.Server
-	cfg           *config.Config
-	startTime     time.Time
-	wanIP         string
-	wanIface      string
-	lanIface      string
-	mu            sync.RWMutex // wanIP 보호
-	sessions      map[string]session
-	attempts      map[string]attempt
-	cfgMu         sync.RWMutex
-	applyNAT      func(*config.Config, string) error
-	updateCapture func([]config.PortForwardEntry)
-	history       *history.Store
-	outbound      monitor.Outbound
-	sessMu        sync.RWMutex
-	staticFS      fs.FS
-	ddns          *ddns.Manager
-	accessLog     *monitor.AccessLog
-	geoCache      *monitor.GeoIPCache
+	pool            *dhcp.Pool
+	cache           *hdns.Cache
+	queryLog        *hdns.QueryLog
+	blocker         *hdns.Blocker
+	dnsServer       *hdns.Server
+	cfg             *config.Config
+	startTime       time.Time
+	wanIP           string
+	wanIface        string
+	lanIface        string
+	mu              sync.RWMutex // wanIP 보호
+	sessions        map[string]session
+	attempts        map[string]attempt
+	cfgMu           sync.RWMutex
+	applyNAT        func(*config.Config, string) error
+	updateCapture   func([]config.PortForwardEntry)
+	history         *history.Store
+	outbound        *monitor.Outbound
+	journal         *security.Store
+	securityEnabled bool
+	sessMu          sync.RWMutex
+	staticFS        fs.FS
+	ddns            *ddns.Manager
+	accessLog       *monitor.AccessLog
+	geoCache        *monitor.GeoIPCache
 }
 
 func NewServer(cfg *config.Config, pool *dhcp.Pool, cache *hdns.Cache,
@@ -53,6 +56,7 @@ func NewServer(cfg *config.Config, pool *dhcp.Pool, cache *hdns.Cache,
 		geoCache = &monitor.GeoIPCache{}
 	}
 	return &Server{
+		outbound: &monitor.Outbound{}, securityEnabled: cfg.Security.Enabled,
 		pool:      pool,
 		cache:     cache,
 		queryLog:  queryLog,
@@ -70,6 +74,8 @@ func NewServer(cfg *config.Config, pool *dhcp.Pool, cache *hdns.Cache,
 	}
 }
 
+func (s *Server) SetJournal(j *security.Store, o *monitor.Outbound) { s.journal = j; s.outbound = o }
+
 func (s *Server) SetWANIP(ip string) {
 	s.mu.Lock()
 	s.wanIP = ip
@@ -78,6 +84,7 @@ func (s *Server) SetWANIP(ip string) {
 
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
+	s.securityRoutes(mux)
 
 	mux.HandleFunc("POST /api/auth/logout", s.auth(s.handleLogout))
 	mux.HandleFunc("GET /api/monitor/outbound", s.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.outbound.Snapshot()) }))
@@ -141,9 +148,7 @@ func (s *Server) handler() http.Handler {
 }
 
 func (s *Server) Start(ctx context.Context, addr string) {
-	if s.cfg.Monitor.Enabled {
-		go s.outbound.Run(ctx, s.cfg.Network.Lan.Subnet, s.geoCache)
-	}
+
 	cert, key := s.cfg.Web.CertFile, s.cfg.Web.KeyFile
 	server := &http.Server{
 		ReadTimeout: 10 * time.Second, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second,

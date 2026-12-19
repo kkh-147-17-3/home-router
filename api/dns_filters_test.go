@@ -33,7 +33,7 @@ func TestDNSFilterChange(t *testing.T) {
 	s.cfg = c
 	s.blocker = hdns.NewBlocker(nil, nil)
 	s.blocker.SetAdFilters(c.Dns.AdFilters)
-	s.sessions["test"] = session{time.Now().Add(time.Hour), time.Now().Add(time.Minute), make(chan struct{})}
+	s.sessions["test"] = session{expires: time.Now().Add(time.Hour), idle: time.Now().Add(time.Minute), done: make(chan struct{})}
 	handler := s.handler()
 	post := func(body string, auth bool) int {
 		r := httptest.NewRequest("POST", "/api/dns/blocker/filters", strings.NewReader(body))

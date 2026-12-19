@@ -95,6 +95,7 @@ var httpClient = &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*htt
 
 // Status holds the current DDNS state.
 type Status struct {
+	ChangedAt     time.Time `json:"-"`
 	Enabled       bool      `json:"enabled"`
 	Provider      string    `json:"provider"`
 	Domain        string    `json:"domain"`
@@ -107,9 +108,11 @@ type Status struct {
 
 // Manager manages DDNS updates.
 type Manager struct {
+	OnUpdate   func(provider, ip string, success bool)
 	wake       chan struct{}
 	serial     sync.Mutex
 	generation uint64
+	changedAt  time.Time
 	success    time.Time
 	successIP  string
 	provider   DDNSProvider
@@ -173,6 +176,7 @@ func (m *Manager) Reconfigure(enabled bool, provider, domain, token, zoneID, rec
 	m.domain = domain
 	m.provName = provider
 	m.generation++
+	m.changedAt = time.Now()
 	m.successIP = ""
 	m.lastErr = ""
 	m.success = time.Time{}
@@ -191,6 +195,7 @@ func (m *Manager) UpdateIP(ip string) {
 	if m.lastIP != ip {
 		m.lastIP = ip
 		m.generation++
+		m.changedAt = time.Now()
 		m.signal()
 	}
 }
@@ -234,6 +239,9 @@ func (m *Manager) ForceUpdate() error {
 		return fmt.Errorf("configuration changed")
 	}
 	m.lastTime = time.Now()
+	if m.OnUpdate != nil {
+		m.OnUpdate(m.provName, ip, err == nil)
+	}
 	if err != nil {
 		m.lastErr = err.Error()
 		return err
@@ -248,7 +256,7 @@ func (m *Manager) ForceUpdate() error {
 func (m *Manager) Status() Status {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return Status{LastSuccess: m.success, LastSuccessIP: m.successIP,
+	return Status{ChangedAt: m.changedAt, LastSuccess: m.success, LastSuccessIP: m.successIP,
 		Enabled:    m.enabled,
 		Provider:   m.provName,
 		Domain:     m.domain,

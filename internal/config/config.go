@@ -8,6 +8,7 @@ import (
 	"gopkg.in/yaml.v3"
 	"home-router/internal/adfilter"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -18,7 +19,8 @@ import (
 )
 
 type Config struct {
-	Network struct {
+	Security Security `yaml:"security"`
+	Network  struct {
 		Wan struct {
 			MacAddress string `yaml:"mac_address"`
 		}
@@ -109,6 +111,7 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	var c Config
+	c.Security = DefaultSecurity()
 	c.Dns.AdFilters = []string{"kakao", "naver"}
 	decoder := yaml.NewDecoder(bytes.NewReader(b))
 	decoder.KnownFields(true)
@@ -134,6 +137,7 @@ func Load(path string) (*Config, error) {
 }
 func (c *Config) Clone() *Config {
 	d := *c
+	d.Security.Detection = maps.Clone(c.Security.Detection)
 	d.PortForwarding = append([]PortForwardEntry(nil), c.PortForwarding...)
 	d.Dhcp.StaticLeases = append([]StaticLeaseEntry(nil), c.Dhcp.StaticLeases...)
 	d.Dns.AdFilters = append([]string{}, c.Dns.AdFilters...)
@@ -237,6 +241,9 @@ func (c *Config) Validate() error {
 	leasePath, _ := filepath.Abs(c.Dhcp.LeaseFile)
 	if strings.ContainsAny(c.Monitor.Database, "?#") || dbPath == c.configPath || dbPath == leasePath || c.configPath != "" && leasePath == c.configPath {
 		return bad("distinct database, lease and configuration paths")
+	}
+	if err := c.Security.validate(dbPath, leasePath, c.configPath, c.Web.CertFile, c.Web.KeyFile, c.Monitor.GeoIP); err != nil {
+		return err
 	}
 	if c.Monitor.RetentionDays == 0 {
 		c.Monitor.RetentionDays = 7

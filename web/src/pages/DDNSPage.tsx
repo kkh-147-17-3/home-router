@@ -53,20 +53,22 @@ export default function DDNSPage() {
   return (
     <div className="space-y-4">
       <Card
-        title="DDNS Status"
-        extra={
-          <Space>
-            <Button
-              icon={<CloudSyncOutlined />}
-              onClick={handleManualUpdate}
-              disabled={!status?.enabled}
-            >
-              Manual Update
-            </Button>
-            <Button icon={<ReloadOutlined />} onClick={refresh}>
-              Refresh
-            </Button>
-          </Space>
+        title={
+          <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+            DDNS status
+            <Space wrap>
+              <Button
+                icon={<CloudSyncOutlined />}
+                onClick={handleManualUpdate}
+                disabled={!status?.enabled}
+              >
+                Manual Update
+              </Button>
+              <Button icon={<ReloadOutlined />} onClick={refresh}>
+                Refresh
+              </Button>
+            </Space>
+          </div>
         }
       >
         {status && (

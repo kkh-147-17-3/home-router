@@ -51,7 +51,7 @@ export default function LogViewer() {
       width: 90,
       render: (v: string) => <Tag color={priorityColor[v] || 'default'}>{v}</Tag>,
     },
-    { title: 'Message', dataIndex: 'message', key: 'message', ellipsis: true },
+    { title: 'Message', dataIndex: 'message', key: 'message', className: 'break-words' },
   ]
 
   return (
@@ -78,6 +78,8 @@ export default function LogViewer() {
         <Button icon={<ReloadOutlined />} onClick={refresh}>Refresh</Button>
       </Space>
       <Table
+        scroll={{ x: 640 }}
+        tableLayout="fixed"
         dataSource={logs || []}
         columns={columns}
         rowKey={(_, i) => String(i)}

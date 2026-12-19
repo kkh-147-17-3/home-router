@@ -84,7 +84,7 @@ export default function LiveAccessStream() {
 
   return (
     <div>
-      <div className="mb-4 flex items-center gap-4">
+      <div className="mb-4 flex flex-wrap items-center gap-4">
         <Badge
           status={connected ? 'success' : 'error'}
           text={connected ? 'Connected' : 'Disconnected'}
@@ -101,7 +101,7 @@ export default function LiveAccessStream() {
         rowKey="eventId"
         size="small"
         pagination={false}
-        scroll={{ y: 500 }}
+        scroll={{ x: 900, y: 500 }}
       />
     </div>
   )

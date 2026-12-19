@@ -1,5 +1,3 @@
-import { Card, Statistic } from 'antd'
-
 interface Props {
   title: string
   value: string | number
@@ -7,8 +5,9 @@ interface Props {
 
 export default function StatsCard({ title, value }: Props) {
   return (
-    <Card>
-      <Statistic title={title} value={value} />
-    </Card>
+    <div>
+      <dt>{title}</dt>
+      <dd>{typeof value === 'number' ? value.toLocaleString('en-US') : value}</dd>
+    </div>
   )
 }

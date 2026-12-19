@@ -49,7 +49,7 @@ export default function PortForwardPage() {
         </Button>
         <Button icon={<ReloadOutlined />} onClick={refresh}>Refresh</Button>
       </Space>
-      <Table dataSource={data || []} columns={columns} rowKey="name" size="small" pagination={false} />
+      <Table dataSource={data || []} columns={columns} rowKey="name" size="small" pagination={false} scroll={{ x: 600 }} />
       <AddPortForwardModal open={modalOpen} onClose={() => setModalOpen(false)} onSuccess={refresh} />
     </div>
   )

@@ -90,6 +90,9 @@ func RunServer(ctx context.Context, iface string, pool *Pool, cfg *config.Config
 		broadcastAddr := &net.UDPAddr{IP: net.IPv4bcast, Port: 68}
 		_, err = conn.WriteTo(reply.ToBytes(), broadcastAddr)
 		if err != nil {
+			if pool.OnLease != nil && msgType == dhcpv4.MessageTypeRequest {
+				pool.OnLease("send_failed", macAddress.String(), ip.String())
+			}
 			log.Printf("전송 실패: %v", err)
 			return
 		}

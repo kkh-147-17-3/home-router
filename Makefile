@@ -1,4 +1,4 @@
-.PHONY: build build-web build-web-if-needed check deploy restart stop status dev-web dev-api
+.PHONY: build build-web build-web-if-needed check check-security deploy restart stop status dev-web dev-api
 
 export PATH := /usr/local/go/bin:$(PATH)
 
@@ -22,6 +22,10 @@ check: build
 	go vet ./...
 	go test ./...
 	./home-router -check -config config.example.yml
+
+check-security: check
+	go test -race -count=1 ./internal/security ./internal/history ./api ./monitor ./dns ./dhcp ./ddns
+	go test -run '^$$' -bench '^BenchmarkAuditQueue$$' -benchmem ./internal/security
 
 deploy: build
 	sudo install -d -m 0700 /etc/home-router

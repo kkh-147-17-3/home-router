@@ -47,7 +47,7 @@ export default function StaticLeasesTable({ leases, onRefresh }: Props) {
           Add Static Lease
         </Button>
       </div>
-      <Table dataSource={leases} columns={columns} rowKey="mac" size="small" pagination={false} />
+      <Table dataSource={leases} columns={columns} rowKey="mac" size="small" pagination={false} scroll={{ x: 560 }} />
       <AddStaticLeaseModal open={modalOpen} onClose={() => setModalOpen(false)} onSuccess={onRefresh} />
     </div>
   )

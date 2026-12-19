@@ -143,8 +143,8 @@
 }
 
 @media (max-width: 720px) {
-  .security-page {
-    margin: -14px;
+  .security-page .ant-col .ant-card {
+    height: 100%;
   }
   .security-panel > .ant-card-body {
     padding: 10px;

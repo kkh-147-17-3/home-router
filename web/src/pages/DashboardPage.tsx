@@ -1,57 +1,57 @@
-import { useCallback } from 'react'
-import { Row, Col, Spin } from 'antd'
+import { Spin } from 'antd'
 import { usePolling } from '../hooks/usePolling'
 import { getDashboard, getDNSStats } from '../api/client'
 import StatsCard from '../components/dashboard/StatsCard'
 import HourlyQueryChart from '../components/dashboard/HourlyQueryChart'
 import BlockedPieChart from '../components/dashboard/BlockedPieChart'
-import TopBlockedChart from '../components/dashboard/TopBlockedChart'
-import TopClientsChart from '../components/dashboard/TopClientsChart'
+import QueryRanking from '../components/dashboard/QueryRanking'
+import '../components/dashboard/dashboard.css'
+
+const clock = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' })
 
 export default function DashboardPage() {
-  const fetchDashboard = useCallback(() => getDashboard(), [])
-  const fetchStats = useCallback(() => getDNSStats(), [])
-  const { data: dash, loading, error } = usePolling(fetchDashboard, 10000)
-  const { data: stats } = usePolling(fetchStats, 10000)
+  const { data: dash, loading, error, updated } = usePolling(getDashboard)
+  const dns = usePolling(getDNSStats)
+  const stats = dns.data
 
   if (error) return <div role="alert">Dashboard unavailable · {error}</div>
   if (loading || !dash) return <Spin className="flex justify-center mt-20" size="large" />
 
-  return (
-    <div>
-      <Row gutter={[16, 16]}>
-        <Col xs={12} sm={6}>
-          <StatsCard title="WAN IP" value={dash.wanIp || 'N/A'} />
-        </Col>
-        <Col xs={12} sm={6}>
-          <StatsCard title="Active Leases" value={dash.activeLeases} />
-        </Col>
-        <Col xs={12} sm={6}>
-          <StatsCard title="DNS Queries (buffer, ≤24h)" value={dash.totalQueries} />
-        </Col>
-        <Col xs={12} sm={6}>
-          <StatsCard title="Block Rate" value={`${dash.blockRate.toFixed(1)}%`} />
-        </Col>
-      </Row>
+  const dnsUnavailable = dns.error && !dash.dnsEnabled
+  const lastUpdate = stats && !dns.error ? Math.min(updated, dns.updated) : updated
 
-      {stats && (
+  return (
+    <div className="dashboard" lang="en">
+      <header className="dashboard-header">
+        <h1>Dashboard</h1>
+        <div className="dashboard-update" data-warning={!!dns.error}>
+          Updated <time dateTime={new Date(lastUpdate).toISOString()}>{clock.format(lastUpdate)}</time>
+        </div>
+      </header>
+
+      <dl className="dashboard-stats dashboard-panel">
+        <StatsCard title="WAN IP" value={dash.wanIp || 'N/A'} />
+        <StatsCard title="Active leases" value={dash.activeLeases} />
+        <StatsCard title="DNS queries" value={dnsUnavailable ? '—' : dash.totalQueries} />
+        <StatsCard title="Block rate" value={dnsUnavailable ? '—' : `${dash.blockRate.toFixed(1)}%`} />
+      </dl>
+
+      {dns.error ? (
+        <p className="dashboard-panel dashboard-message" role="alert">
+          {dnsUnavailable ? 'DNS is disabled or unavailable' : 'DNS statistics unavailable'} · Retrying automatically
+        </p>
+      ) : !stats ? (
+        <p className="dashboard-message" role="status">Loading DNS statistics…</p>
+      ) : (
         <>
-          <Row gutter={[16, 16]} className="mt-4">
-            <Col xs={24} md={16}>
-              <HourlyQueryChart hourly={stats.hourly} />
-            </Col>
-            <Col xs={24} md={8}>
-              <BlockedPieChart total={stats.totalQueries} blocked={stats.blockedQueries} />
-            </Col>
-          </Row>
-          <Row gutter={[16, 16]} className="mt-4">
-            <Col xs={24} md={12}>
-              <TopBlockedChart data={stats.topBlocked} />
-            </Col>
-            <Col xs={24} md={12}>
-              <TopClientsChart data={stats.topClients} />
-            </Col>
-          </Row>
+          <div className="dashboard-charts">
+            <HourlyQueryChart hourly={stats.hourly} />
+            <BlockedPieChart total={stats.totalQueries} blocked={stats.blockedQueries} />
+          </div>
+          <div className="dashboard-rankings">
+            <QueryRanking kind="domains" data={stats.topBlocked} />
+            <QueryRanking kind="clients" data={stats.topClients} />
+          </div>
         </>
       )}
     </div>

@@ -5,6 +5,7 @@ import (
 	hdns "home-router/dns"
 	"home-router/internal/adfilter"
 	"home-router/internal/config"
+	"home-router/internal/security"
 	"net/http"
 	"slices"
 	"strings"
@@ -98,6 +99,11 @@ func (s *Server) handleDNSFilter(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.blocker.SetAdFilters(next.Dns.AdFilters)
+		action := "disabled"
+		if *req.Enabled {
+			action = "enabled"
+		}
+		s.audit(r, security.Event{Kind: "dns.filter", Target: req.ID, Outcome: action})
 	}
 	writeJSON(w, s.blocker.Stats())
 }
@@ -159,6 +165,7 @@ func (s *Server) handleDNSAddWhitelist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.blocker.AddWhitelist(domain)
+	s.audit(r, security.Event{Kind: "dns.whitelist", Target: domain, Outcome: "added"})
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 
@@ -181,5 +188,6 @@ func (s *Server) handleDNSRemoveWhitelist(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.blocker.RemoveWhitelist(domain)
+	s.audit(r, security.Event{Kind: "dns.whitelist", Target: domain, Outcome: "removed"})
 	writeJSON(w, map[string]string{"status": "ok"})
 }

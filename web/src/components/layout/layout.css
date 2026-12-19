@@ -1,0 +1,122 @@
+@font-face {
+  font-family: Geist;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');
+}
+
+:root {
+  --router-font: Geist, 'Segoe UI', system-ui, sans-serif;
+  --router-ink: #192225;
+  --router-secondary: #465458;
+  --router-muted: #627075;
+  --router-line: rgb(25 34 37 / 10%);
+  --router-page: #f6f7f7;
+  --router-accent: #006f66;
+  --router-feedback: 160ms cubic-bezier(.22, 1, .36, 1);
+}
+
+.router-layout {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  min-height: 100dvh;
+  background: var(--router-page);
+}
+
+.router-content {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 24px 32px;
+  font-size: 14px;
+}
+
+.router-sidebar {
+  box-sizing: border-box;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  padding: 24px 16px;
+  overflow-y: auto;
+  background: white;
+  border-right: 1px solid var(--router-line);
+}
+
+.router-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--router-ink);
+  font: 600 18px/32px var(--router-font);
+  letter-spacing: -.02em;
+}
+
+.router-sidebar .router-brand { padding: 4px 12px; }
+.router-brand svg { color: var(--router-accent); }
+
+.router-nav {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 100%;
+  font: 500 14px/20px var(--router-font);
+}
+
+.router-sidebar .router-nav { min-height: auto; }
+
+.router-nav button, .router-mobile button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+
+.router-nav a, .router-nav button, .router-mobile button {
+  box-sizing: border-box;
+  text-decoration: none;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 36px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: var(--router-secondary);
+  transition: color var(--router-feedback), background-color var(--router-feedback);
+}
+
+.router-nav .anticon, .router-mobile .anticon { font-size: 16px; }
+.router-nav button { margin-top: auto; }
+
+.router-nav a:hover, .router-nav button:hover, .router-mobile button:hover {
+  background: var(--router-page);
+  color: var(--router-ink);
+}
+
+.router-nav a[aria-current="page"] {
+  color: var(--router-accent);
+  background: #eaf4f2;
+}
+
+.router-nav :focus-visible, .router-mobile button:focus-visible {
+  outline: 2px solid var(--router-accent);
+  outline-offset: 2px;
+}
+
+.router-mobile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 8px 16px;
+  background: white;
+  border-bottom: 1px solid var(--router-line);
+}
+
+@media (max-width: 991.98px) {
+  .router-layout { display: block; }
+  .router-content { padding: 20px 16px; }
+  .router-nav a, .router-nav button, .router-mobile button { min-height: 44px; }
+}

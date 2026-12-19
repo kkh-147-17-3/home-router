@@ -32,7 +32,7 @@ export default function App() {
           <Route path="/logs" element={<LogsPage />} />
           <Route path="/ddns" element={<DDNSPage />} />
           <Route
-            path="/security"
+            path="/security/*"
             element={
               <Suspense fallback="Loading…">
                 <SecurityPage />

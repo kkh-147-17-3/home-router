@@ -32,7 +32,7 @@ export default function ActiveLeasesTable({ leases, onRefresh }: Props) {
       <div className="mb-4">
         <Button icon={<ReloadOutlined />} onClick={onRefresh}>Refresh</Button>
       </div>
-      <Table dataSource={leases} columns={columns} rowKey="mac" size="small" pagination={false} />
+      <Table dataSource={leases} columns={columns} rowKey="mac" size="small" pagination={false} scroll={{ x: 720 }} />
     </div>
   )
 }

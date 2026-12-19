@@ -1,5 +1,8 @@
+import { NavLink, useLocation } from 'react-router-dom'
+import SecurityConsole from './security/Console'
+import './security/console.css'
 import { useCallback, useState } from 'react'
-import { Card, Statistic, Row, Col, Tabs, Table, Button, Tag } from 'antd'
+import { Card, Statistic, Row, Col, Table, Button, Tag } from 'antd'
 import {
   AlertOutlined,
   UserOutlined,
@@ -105,6 +108,7 @@ function TrafficTab() {
 
   const expandedRowRender = (record: HostTraffic) => (
     <Table
+      scroll={{ x: 760 }}
       dataSource={record.topDestinations || []}
       columns={destColumns}
       rowKey={(_, i) => String(i)}
@@ -148,6 +152,7 @@ function TrafficTab() {
         </Button>
       </div>
       <Table
+        scroll={{ x: 640 }}
         dataSource={traffic?.hosts || []}
         columns={hostColumns}
         rowKey="ip"
@@ -158,6 +163,7 @@ function TrafficTab() {
 
       <h4 className="mt-6 mb-2 font-semibold">Top Destinations (All Hosts)</h4>
       <Table
+        scroll={{ x: 760 }}
         dataSource={traffic?.topDestinations || []}
         columns={destColumns}
         rowKey={(_, i) => String(i)}
@@ -229,6 +235,7 @@ function ConnectionsTab() {
         </Button>
       </div>
       <Table
+        scroll={{ x: 820 }}
         dataSource={data || []}
         columns={columns}
         rowKey={(_, i) => String(i)}
@@ -239,16 +246,24 @@ function ConnectionsTab() {
   )
 }
 
-export default function SecurityPage() {
+const tabs = [['overview','Overview'],['alerts','Alerts'],['events','Events'],['rules','Detection rules'],['sessions','Sessions'],['map','Traffic Map'],['traffic','Traffic'],['connections','Connections'],['live','Live Monitor'],['log','Access Log']]
+export default function SecurityPage(){
+ const path=useLocation().pathname.split('/')[2]||'map'
+ return <section className="soc">
+ <nav aria-label="Security pages" className="soc-nav">{tabs.map(([key,label])=><NavLink key={key} end={key==='map'} to={key==='map'?'/security':'/security/'+key}>{label}</NavLink>)}</nav>
+ {tabs.slice(0,5).some(([key])=>key===path)?<SecurityConsole page={path}/>:<MonitorTabs activeTab={path}/>}
+ </section>
+}
+function MonitorTabs({activeTab}:{activeTab:string}) {
   const statsFetcher = useCallback(() => getMonitorStats(), [])
   const { data: stats, error: statsError } = usePolling(statsFetcher, 5000)
-  const [activeTab, setActiveTab] = useState('map')
+
 
   return (
     <div className="space-y-4 security-page">
       {statsError && <div role="alert">Statistics unavailable</div>}
-      <Row gutter={16}>
-        <Col span={8}>
+      <Row gutter={[16, 12]}>
+        <Col xs={12} sm={8}>
           <Card>
             <Statistic
               title="WAN Observations (buffer, ≤24h)"
@@ -257,7 +272,7 @@ export default function SecurityPage() {
             />
           </Card>
         </Col>
-        <Col span={8}>
+        <Col xs={12} sm={8}>
           <Card>
             <Statistic
               title="Unique Source IPs"
@@ -266,7 +281,7 @@ export default function SecurityPage() {
             />
           </Card>
         </Col>
-        <Col span={8}>
+        <Col xs={24} sm={8}>
           <Card>
             <Statistic
               title="Top Observed Source"
@@ -279,34 +294,7 @@ export default function SecurityPage() {
       </Row>
 
       <Card className="security-panel">
-        <Tabs
-          destroyOnHidden
-          activeKey={activeTab}
-          onChange={setActiveTab}
-          items={[
-            { key: 'map', label: 'Traffic Map', children: <TrafficMap /> },
-            {
-              key: 'traffic',
-              label: 'Traffic',
-              children: <TrafficTab />,
-            },
-            {
-              key: 'connections',
-              label: 'Connections',
-              children: <ConnectionsTab />,
-            },
-            {
-              key: 'live',
-              label: 'Live Monitor',
-              children: <LiveAccessStream />,
-            },
-            {
-              key: 'log',
-              label: 'Access Log',
-              children: <AccessLogTable />,
-            },
-          ]}
-        />
+        {activeTab==='traffic'?<TrafficTab/>:activeTab==='connections'?<ConnectionsTab/>:activeTab==='live'?<LiveAccessStream/>:activeTab==='log'?<AccessLogTable/>:<TrafficMap/>}
       </Card>
     </div>
   )

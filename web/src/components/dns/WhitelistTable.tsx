@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Table, Button, Input, Space, Popconfirm, message } from 'antd'
+import { Table, Button, Input, Popconfirm, message } from 'antd'
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons'
 import { addWhitelist, removeWhitelist } from '../../api/client'
 
@@ -37,23 +37,22 @@ export default function WhitelistTable({ entries, onRefresh }: Props) {
 
   return (
     <div>
-      <Space className="mb-4">
+      <div className="mb-4 flex max-w-sm gap-2">
         <Input
           placeholder="example.com"
           value={domain}
           onChange={(e) => setDomain(e.target.value)}
           onPressEnter={handleAdd}
-          style={{ width: 300 }}
         />
         <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>Add</Button>
-      </Space>
+      </div>
       <Table
         dataSource={data}
         rowKey="domain"
         size="small"
         pagination={false}
         columns={[
-          { title: 'Domain', dataIndex: 'domain', key: 'domain' },
+          { title: 'Domain', dataIndex: 'domain', key: 'domain', className: 'break-all' },
           {
             title: 'Action',
             key: 'action',

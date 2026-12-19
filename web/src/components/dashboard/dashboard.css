@@ -1,0 +1,244 @@
+.dashboard :where(h1, dl, p), .dashboard-panel :where(h2, dl, dd, ol, p) {
+  margin: 0;
+  padding: 0;
+}
+
+.dashboard-panel, .dashboard-panel * { box-sizing: border-box; }
+
+.dashboard, .dashboard-panel {
+  color: var(--router-ink);
+  font: 400 14px/20px var(--router-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard {
+  container: dashboard / inline-size;
+  max-width: 1520px;
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+.dashboard-header, .panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+
+.dashboard-header h1 {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+  line-height: 40px;
+}
+
+.dashboard-update, .panel-header p, .panel-header > span, .outcome-ring span {
+  font-size: 13px;
+  color: var(--router-muted);
+}
+
+.dashboard-update, .query-outcomes dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dashboard-update::before, .query-outcomes dt::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #008578;
+}
+
+.dashboard-update[data-warning="true"]::before { background: #a66a15; }
+
+.dashboard time, .hourly-plot .recharts-cartesian-axis, .query-address {
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.dashboard-panel {
+  min-width: 0;
+  padding: 24px;
+  border-radius: 16px;
+  border: 1px solid var(--router-line);
+  background: white;
+  box-shadow: 0 1px 2px rgb(25 34 37 / 3%);
+}
+
+.dashboard-panel h2 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.dashboard-stats {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.25fr) repeat(3, minmax(0, 1fr));
+  padding-inline: 0;
+}
+
+.dashboard-stats > div {
+  padding-inline: 24px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-stats > div + div { border-left: 1px solid var(--router-line); }
+.dashboard-stats dt { color: var(--router-secondary); }
+
+.dashboard-stats dd, .outcome-ring strong {
+  font-size: 28px;
+  line-height: 36px;
+  letter-spacing: -.02em;
+  font-weight: 500;
+}
+
+.dashboard-stats dd { margin-top: 8px; }
+
+.dashboard-charts, .dashboard-rankings {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(304px, 1fr);
+  gap: 20px;
+}
+
+.dashboard-rankings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.hourly-panel, .query-outcomes {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.hourly-panel h2 { margin-bottom: 4px; }
+.query-peak strong { font-weight: 600; color: var(--router-accent); }
+
+.hourly-plot {
+  height: 240px;
+  flex-grow: 1;
+  min-width: 0;
+  /* Recharts keeps an inactive tooltip at its previous position after resizing. */
+  overflow: clip;
+  overflow-clip-margin: 8px;
+}
+
+.hourly-plot .recharts-surface:focus-visible {
+  outline: 2px solid var(--router-accent);
+  outline-offset: 4px;
+}
+
+.dashboard-message {
+  color: var(--router-secondary);
+  text-align: center;
+  padding-block: 32px;
+}
+
+.hourly-plot .dashboard-message { padding-top: 96px; }
+
+.query-outcomes {
+  --allowed: #008578;
+  --blocked: #424f54;
+  justify-content: space-between;
+}
+
+.outcome-ring {
+  position: relative;
+  width: 160px;
+  height: 160px;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.outcome-ring svg { position: absolute; inset: 0; }
+.query-outcomes dl > div {
+  display: grid;
+  grid-template-columns: 1fr auto 64px;
+  gap: 12px;
+  text-align: right;
+  line-height: 32px;
+}
+
+.query-outcomes dl > div + div { border-top: 1px solid var(--router-line); }
+.query-outcomes dt::before { background: var(--allowed); }
+.query-outcomes dl > div + div dt::before { background: var(--blocked); }
+.query-outcomes dd:first-of-type, .query-count { font-weight: 500; }
+.query-outcomes dd:last-of-type { color: var(--router-muted); }
+
+.query-ranking { container-type: inline-size; }
+.query-ranking ol { margin-top: 12px; }
+
+.query-ranking li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 24% 56px;
+  gap: 12px;
+  align-items: center;
+  min-height: 44px;
+  padding-block: 8px;
+  transition: background-color var(--router-feedback);
+}
+
+.query-ranking li + li { border-top: 1px solid var(--router-line); }
+.query-ranking li:hover { background: var(--router-page); }
+.query-name { overflow-wrap: anywhere; }
+.query-rank, .query-address { font-size: 13px; color: var(--router-muted); }
+.query-address { display: inline-block; max-width: 100%; margin-left: 8px; }
+.query-count { text-align: right; }
+
+.query-bar, .query-bar span {
+  display: block;
+  height: 6px;
+  border-radius: 2px;
+  background: #edf0f0;
+}
+
+.query-bar span { background: #869599; }
+.query-ranking li:first-child .query-bar span { background: var(--router-accent); }
+
+@container (max-width: 480px) {
+  .query-ranking li { grid-template-columns: 16px minmax(0, 1fr) 18% 52px; gap: 8px; }
+  .query-address { display: block; margin-left: 0; }
+}
+
+@container (max-width: 360px) {
+  .query-ranking li { grid-template-columns: 16px minmax(0, 1fr) 52px; }
+  .query-bar { display: none; }
+}
+
+@container dashboard (max-width: 840px) {
+  .dashboard-stats { grid-template-columns: minmax(236px, 1.25fr) repeat(3, minmax(0, 1fr)); }
+  .dashboard-stats dd { font-size: 24px; }
+  .dashboard-stats > div { padding-inline: 16px; }
+  .dashboard-charts { grid-template-columns: minmax(0, 1fr) 272px; }
+  .dashboard-panel:not(.dashboard-stats) { padding: 16px; }
+}
+
+@container dashboard (max-width: 728px) {
+  .dashboard-charts, .dashboard-rankings { grid-template-columns: minmax(0, 1fr); }
+  .dashboard-charts, .dashboard-rankings { gap: 16px; }
+  .dashboard-stats { grid-template-columns: 1.25fr 1fr; padding-block: 16px; row-gap: 20px; }
+  .dashboard-stats > div:nth-child(3) { border: none; }
+  .dashboard-stats dd { margin-top: 4px; font-size: clamp(16px, 4.8vw, 24px); line-height: 28px; }
+  .query-outcomes { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: center; }
+  .query-outcomes h2 { grid-column: 1 / -1; }
+  .outcome-ring { width: 120px; height: 120px; }
+  .outcome-ring strong { font-size: 20px; line-height: 24px; }
+}
+
+@container dashboard (max-width: 488px) {
+  .dashboard-header h1 { font-size: 22px; line-height: 32px; }
+  .dashboard-update { font-size: 12px; gap: 4px; }
+  .hourly-plot { height: 196px; }
+  .hourly-panel { gap: 12px; }
+  .query-outcomes { display: flex; }
+  .query-outcomes h2, .query-outcomes dl { align-self: stretch; }
+  .outcome-ring { width: 144px; height: 144px; }
+  .outcome-ring strong { font-size: 24px; line-height: 32px; }
+  .dashboard-stats > div { padding-inline: 12px; }
+  .dashboard-stats dt { font-size: 13px; }
+}

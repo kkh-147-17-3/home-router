@@ -44,3 +44,13 @@ ddns:
   enabled: false
   allowed_hosts: []
 port_forwarding: []
+
+# Optional. Omit this section to use the defaults below.
+# security:
+#   enabled: true
+#   database: /var/lib/home-router/security.db
+#   max_mb: 64
+#   retention: {audit_days: 90, alert_days: 90, stats_days: 90}
+#   dedup_minutes: 10
+#   detection:
+#     login_failure: {enabled: true, threshold: 5, window_minutes: 5}

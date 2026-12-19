@@ -1,5 +1,6 @@
+import {SecurityBadge} from '../../pages/security/feed'
 import { useState } from 'react'
-import { Layout, Menu, Button, message } from 'antd'
+import { Drawer, Grid, message } from 'antd'
 import {
   LogoutOutlined,
   DashboardOutlined,
@@ -11,16 +12,15 @@ import {
   FileTextOutlined,
   CloudOutlined,
   AlertOutlined,
+  MenuOutlined,
 } from '@ant-design/icons'
-import { useNavigate, useLocation } from 'react-router-dom'
-
-const { Sider } = Layout
+import { NavLink } from 'react-router-dom'
 
 const menuItems = [
   { key: '/dashboard', icon: <DashboardOutlined />, label: 'Dashboard' },
   { key: '/dhcp', icon: <WifiOutlined />, label: 'DHCP' },
   { key: '/dns', icon: <SafetyOutlined />, label: 'DNS' },
-  { key: '/port-forward', icon: <SwapOutlined />, label: 'Port Forward' },
+  { key: '/port-forward', icon: <SwapOutlined />, label: 'Port forwarding' },
   { key: '/network', icon: <GlobalOutlined />, label: 'Network' },
   { key: '/system', icon: <SettingOutlined />, label: 'System' },
   { key: '/ddns', icon: <CloudOutlined />, label: 'DDNS' },
@@ -28,29 +28,35 @@ const menuItems = [
   { key: '/logs', icon: <FileTextOutlined />, label: 'Logs' },
 ]
 
-export default function Sidebar({ logout }: { logout: () => void }) {
-  const [small, setSmall] = useState(false)
-  const navigate = useNavigate()
-  const location = useLocation()
-
+function Brand() {
   return (
-    <Sider onBreakpoint={setSmall} breakpoint="lg" collapsedWidth="60" className="min-h-screen">
-      <div className="text-white text-center py-4 text-lg font-bold">
-        {small ? 'HR' : 'Home Router'}
-      </div>
-      <Menu
-        theme="dark"
-        mode="inline"
-        selectedKeys={[location.pathname]}
-        items={menuItems}
-        onClick={({ key }) => navigate(key)}
-      />
-      <Button
-        type="text"
-        block
-        style={{ color: 'white', marginTop: 18 }}
-        icon={<LogoutOutlined />}
-        title="Logout"
+    <div className="router-brand">
+      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+        <path d="M5 5v10M23 5v10" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+        <rect x="1" y="12" width="26" height="12" rx="4" fill="currentColor" />
+        <path d="M6 18h.1M10 18h.1M17 18h5" stroke="white" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+      Home Router
+    </div>
+  )
+}
+
+export default function Sidebar({ logout }: { logout: () => void }) {
+  const [open, setOpen] = useState(false)
+  const { lg } = Grid.useBreakpoint()
+  const close = () => setOpen(false)
+
+  const navigation = (
+    <nav className="router-nav" aria-label="Main" lang="en">
+      {menuItems.map(({ key, icon, label }) => (
+        <NavLink key={key} to={key} aria-label={label} onClick={close}>
+          {icon}
+          {label}
+        </NavLink>
+      ))}
+      <SecurityBadge close={()=>setOpen(false)} />
+      <button
+        type="button"
         onClick={async () => {
           try {
             await logout()
@@ -59,8 +65,31 @@ export default function Sidebar({ logout }: { logout: () => void }) {
           }
         }}
       >
-        {small ? null : 'Logout'}
-      </Button>
-    </Sider>
+        <LogoutOutlined />
+        Log out
+      </button>
+    </nav>
+  )
+
+  if (lg) {
+    return (
+      <aside className="router-sidebar">
+        <Brand />
+        {navigation}
+      </aside>
+    )
+  }
+
+  return (
+    <header className="router-mobile">
+      <Brand />
+      <button type="button" aria-label="Open navigation" aria-expanded={open} onClick={() => setOpen(true)}>
+        <MenuOutlined />
+      </button>
+      <Drawer title={<Brand />} placement="left" width={272} open={open} onClose={close}
+        styles={{ body: { padding: 16 } }}>
+        {navigation}
+      </Drawer>
+    </header>
   )
 }

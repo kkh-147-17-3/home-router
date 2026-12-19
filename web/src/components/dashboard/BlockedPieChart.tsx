@@ -1,31 +1,37 @@
-import { Card } from 'antd'
-import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts'
-
 interface Props {
   total: number
   blocked: number
 }
 
-const COLORS = ['#52c41a', '#ff4d4f']
-
 export default function BlockedPieChart({ total, blocked }: Props) {
   const allowed = total - blocked
-  const data = [
-    { name: 'Allowed', value: allowed },
-    { name: 'Blocked', value: blocked },
+  const allowedShare = total ? (allowed / total) * 100 : 0
+  const groups = [
+    { name: 'Allowed', count: allowed, share: allowedShare },
+    { name: 'Blocked', count: blocked, share: 100 - allowedShare },
   ]
 
   return (
-    <Card title="Blocked vs Allowed">
-      <ResponsiveContainer width="100%" height={250}>
-        <PieChart>
-          <Pie data={data} cx="50%" cy="50%" innerRadius={50} outerRadius={80} dataKey="value" label>
-            {data.map((_, i) => <Cell key={i} fill={COLORS[i]} />)}
-          </Pie>
-          <Tooltip />
-          <Legend />
-        </PieChart>
-      </ResponsiveContainer>
-    </Card>
+    <section className="dashboard-panel query-outcomes">
+      <h2>Query outcomes</h2>
+      <div className="outcome-ring">
+        <svg aria-hidden="true" viewBox="0 0 160 160" fill="none" strokeWidth="14">
+          <circle cx="80" cy="80" r="72" stroke={total ? 'var(--blocked)' : 'var(--router-line)'} />
+          <circle cx="80" cy="80" r="72" stroke="var(--allowed)" transform="rotate(-90 80 80)"
+            pathLength="100" strokeDasharray={`${allowedShare} 100`} />
+        </svg>
+        <strong>{total.toLocaleString('en-US')}</strong>
+        <span>Queries</span>
+      </div>
+      <dl>
+        {groups.map(({ name, count, share }) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{count.toLocaleString('en-US')}</dd>
+            <dd>{total ? `${share.toFixed(1)}%` : '—'}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   )
 }

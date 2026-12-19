@@ -1,18 +1,18 @@
-import { Layout } from 'antd'
+import { ConfigProvider } from 'antd'
 import { Outlet } from 'react-router-dom'
+import {SecurityProvider} from '../../pages/security/feed'
 import Sidebar from './Sidebar'
-
-const { Content } = Layout
+import './layout.css'
 
 export default function AppLayout({ logout }: { logout: () => void }) {
   return (
-    <Layout className="min-h-screen">
-      <Sidebar logout={logout} />
-      <Layout>
-        <Content className="p-6 bg-gray-50">
+    <ConfigProvider theme={{ token: { colorPrimary: '#006f66', borderRadius: 8 } }}>
+      <SecurityProvider><div className="router-layout">
+        <Sidebar logout={logout} />
+        <main className="router-content">
           <Outlet />
-        </Content>
-      </Layout>
-    </Layout>
+        </main>
+      </div></SecurityProvider>
+    </ConfigProvider>
   )
 }

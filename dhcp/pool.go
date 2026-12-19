@@ -37,6 +37,7 @@ type leaseFileData struct {
 }
 
 type Pool struct {
+	OnLease      func(kind, mac, ip string)
 	offers       map[string]IPLease
 	reserved     map[string]string
 	names        map[string]string
@@ -99,6 +100,9 @@ func (p *Pool) handleRelease(mac string) {
 	log.Printf("[DHCP Pool] RELEASE 처리: MAC=%s, IP=%s → 임대 해제", mac, ipStr)
 	delete(p.Leases, mac)
 	delete(p.IPToMAC, ipStr)
+	if p.OnLease != nil {
+		p.OnLease("release", mac, ipStr)
+	}
 	p.saveLeases()
 }
 
@@ -218,6 +222,13 @@ func (p *Pool) assign(mac, hostname string, cfg *config.Config, offer bool, requ
 	delete(p.offers, mac)
 	if hostname == "" {
 		hostname = p.Leases[mac].Hostname
+	}
+	if p.OnLease != nil {
+		kind := "bound"
+		if p.Leases[mac].Address.Equal(ip) {
+			kind = "renew"
+		}
+		p.OnLease(kind, mac, ip.String())
 	}
 	p.Leases[mac] = IPLease{ip, hostname, time.Now().Add(time.Duration(cfg.Dhcp.Server.LeaseTime) * time.Second)}
 	p.IPToMAC[ip.String()] = mac
@@ -523,6 +534,20 @@ func (p *Pool) Label(ip string) string {
 	}
 	if l, ok := p.Leases[p.IPToMAC[ip]]; ok && l.ExpiredAt.After(time.Now()) {
 		return l.Hostname
+	}
+	return ""
+}
+
+func (p *Pool) DeviceMAC(ip string) string {
+	if !p.mu.TryRLock() {
+		return ""
+	}
+	defer p.mu.RUnlock()
+	if mac := p.reserved[ip]; mac != "" {
+		return mac
+	}
+	if mac := p.IPToMAC[ip]; mac != "" && p.Leases[mac].ExpiredAt.After(time.Now()) {
+		return mac
 	}
 	return ""
 }

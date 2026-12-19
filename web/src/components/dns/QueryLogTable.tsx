@@ -38,7 +38,7 @@ export default function QueryLogTable() {
       width: 160,
       render: (ip: string, row: QueryEntry) => (row.clientName ? row.clientName + ' (' + ip + ')' : ip),
     },
-    { title: 'Domain', dataIndex: 'domain', key: 'domain', ellipsis: true },
+    { title: 'Domain', dataIndex: 'domain', key: 'domain', className: 'break-all' },
     { title: 'Type', dataIndex: 'queryType', key: 'type', width: 60 },
     {
       title: 'Status',
@@ -80,18 +80,22 @@ export default function QueryLogTable() {
         <Button icon={<ReloadOutlined />} onClick={refresh}>
           Refresh
         </Button>
+        <Space>
+          <Button disabled={!cursors.length} onClick={() => setCursors((c) => c.slice(0, -1))}>
+            Newer
+          </Button>
+          <Button
+            disabled={entries?.length !== 200}
+            onClick={() => setCursors((c) => [...c, entries![199].eventId])}
+          >
+            Older
+          </Button>
+        </Space>
       </Space>
-      <Button disabled={!cursors.length} onClick={() => setCursors((c) => c.slice(0, -1))}>
-        Newer
-      </Button>
-      <Button
-        disabled={entries?.length !== 200}
-        onClick={() => setCursors((c) => [...c, entries![199].eventId])}
-      >
-        Older
-      </Button>
       <Table
         key={cursors.length}
+        scroll={{ x: 900 }}
+        tableLayout="fixed"
         dataSource={entries || []}
         columns={columns}
         rowKey="eventId"

@@ -47,8 +47,8 @@ export default function DNSPage() {
           {
             key: 'stats',
             label: 'Statistics',
-            children: (
-              <DNSStatsView stats={stats!} cacheStats={cacheStats!} blockerStats={blockerStats!} />
+            children: stats && (
+              <DNSStatsView stats={stats} cacheStats={cacheStats} blockerStats={blockerStats} />
             ),
           },
           {

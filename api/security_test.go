@@ -55,7 +55,7 @@ func TestLogoutAndRedaction(t *testing.T) {
 	if req("POST", "/api/auth/logout", cookie).Code != 204 || req("GET", path, cookie).Code != 401 {
 		t.Fatal("logout failed")
 	}
-	s.sessions[cookie.Value] = session{time.Now().Add(-time.Minute), time.Now().Add(time.Minute), make(chan struct{})}
+	s.sessions[cookie.Value] = session{expires: time.Now().Add(-time.Minute), idle: time.Now().Add(time.Minute), done: make(chan struct{})}
 	if req("GET", path, cookie).Code != 401 {
 		t.Fatal("expired session")
 	}
@@ -126,7 +126,7 @@ func TestPollingDoesNotExtendSession(t *testing.T) {
 	s := fixture(t)
 	deadline := time.Now().Add(time.Minute)
 	done := make(chan struct{})
-	s.sessions["test"] = session{time.Now().Add(time.Hour), deadline, done}
+	s.sessions["test"] = session{expires: time.Now().Add(time.Hour), idle: deadline, done: done}
 	r := httptest.NewRequest("GET", "/api/system/config", nil)
 	r.AddCookie(&http.Cookie{Name: "session", Value: "test"})
 	h := s.handler()

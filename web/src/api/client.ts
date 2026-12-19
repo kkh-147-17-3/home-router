@@ -181,3 +181,9 @@ export const getGeo = (hours: number, country?: string, to?: number) =>
   api.get<GeoReport>('/monitor/geo', { params: { hours, country, to } }).then((r) => r.data)
 export const getMonitorHealth = () => api.get<MonitorHealth>('/monitor/health').then((r) => r.data)
 export const getOutbound = () => api.get<OutputSample>('/monitor/outbound').then((r) => r.data)
+
+// Authenticated security endpoints share the activity and expiry interceptors.
+export const securityGet = <T>(path: string, params?: Record<string, string | number>) =>
+  api.get<T>('/security/' + path, {params}).then(r=>r.data)
+export const securityPost = <T>(path: string, body: unknown) =>
+  api.post<T>('/security/' + path, body).then(r=>r.data)

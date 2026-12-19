@@ -9,6 +9,7 @@ import (
 
 type QueryEntry struct {
 	history.Event
+	Device       string    `json:"device,omitempty"`
 	BlockReason  string    `json:"blockReason,omitempty"`
 	ClientName   string    `json:"clientName,omitempty"`
 	Rcode        string    `json:"rcode"`
@@ -23,6 +24,7 @@ type QueryEntry struct {
 }
 
 type QueryLog struct {
+	Device      func(string) string
 	entries     []QueryEntry
 	pos         int
 	count       int
@@ -52,6 +54,9 @@ func (q *QueryLog) Add(entry QueryEntry) {
 	}
 	if q.Label != nil {
 		entry.ClientName = q.Label(entry.ClientIP)
+	}
+	if q.Device != nil {
+		entry.Device = q.Device(entry.ClientIP)
 	}
 	q.Store.Append("dns", entry.Timestamp, entry)
 	q.mu.Lock()

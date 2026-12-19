@@ -65,7 +65,11 @@ func Open(path string, days, mb int) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db, queue: make(chan item, 4096), stop: make(chan struct{}), done: make(chan struct{}), days: days, maxPages: mb * 256}
 	_, err = db.Exec(fmt.Sprintf(`PRAGMA busy_timeout=3000; PRAGMA page_size=4096; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=256; PRAGMA journal_size_limit=4194304; PRAGMA max_page_count=%d;
+ CREATE TABLE IF NOT EXISTS stream_meta (id INTEGER PRIMARY KEY, uid TEXT, trimmed INTEGER DEFAULT 0);
+ INSERT OR IGNORE INTO stream_meta(id,uid) VALUES(1,lower(hex(randomblob(12))));
  CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,ts INTEGER NOT NULL,data TEXT NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS track_trim AFTER DELETE ON events BEGIN
+ UPDATE stream_meta SET trimmed=old.id WHERE id=1 AND trimmed<old.id; END;
  CREATE INDEX IF NOT EXISTS by_kind ON events(kind,ts DESC,id DESC);
  CREATE INDEX IF NOT EXISTS by_time ON events(ts);
  CREATE INDEX IF NOT EXISTS by_event ON events(json_extract(data,'$.eventId'));`, s.maxPages))
@@ -302,4 +306,65 @@ func (s *Store) Replay(cursor string, dns bool) ([]json.RawMessage, bool) {
 		return nil, false
 	}
 	return result, true
+}
+
+type Record struct {
+	Seq  int64
+	Kind string
+	Time int64
+	Data json.RawMessage
+}
+
+func (s *Store) Position() (uid string, high, trimmed int64, err error) {
+	err = s.db.QueryRow("SELECT uid,coalesce((SELECT seq FROM sqlite_sequence WHERE name='events'),0),trimmed FROM stream_meta WHERE id=1").Scan(&uid, &high, &trimmed)
+	return
+}
+func (s *Store) ReadAfter(id int64, limit int) ([]Record, error) {
+	return s.readRecords("SELECT id,kind,ts,data FROM events WHERE id>? ORDER BY id LIMIT ?", id, limit)
+}
+func (s *Store) readRecords(query string, args ...any) ([]Record, error) {
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Record
+	for rows.Next() {
+		var v Record
+		var data string
+		if err := rows.Scan(&v.Seq, &v.Kind, &v.Time, &data); err != nil {
+			return nil, err
+		}
+		v.Data = json.RawMessage(data)
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+func (s *Store) ByID(id string) (json.RawMessage, error) {
+	var data string
+	err := s.db.QueryRow("SELECT data FROM events WHERE json_extract(data,'$.eventId')=?", id).Scan(&data)
+	return json.RawMessage(data), err
+}
+
+type Search struct {
+	From, To, High, Before, Seq                      int64
+	Kind, Peer, Country, Service, Device, Result, ID string
+	Limit                                            int
+}
+
+func (s *Store) Search(f Search) ([]Record, error) {
+	q := "SELECT id,kind,ts,data FROM events WHERE id<=? AND ts>=? AND ts<? AND (ts,id)<(?,?)"
+	args := []any{f.High, f.From, f.To, f.Before, f.Seq}
+	for _, filter := range [][2]string{
+		{"kind", f.Kind}, {"coalesce(json_extract(data,'$.clientIp'),json_extract(data,'$.sourceIp'))", f.Peer},
+		{"json_extract(data,'$.countryCode')", f.Country}, {"json_extract(data,'$.service')", f.Service},
+		{"json_extract(data,'$.device')", f.Device}, {"json_extract(data,'$.eventId')", f.ID},
+		{"CASE WHEN json_extract(data,'$.blocked')=1 THEN 'blocked' ELSE coalesce(json_extract(data,'$.rcode'),json_extract(data,'$.protocol')) END", f.Result},
+	} {
+		if filter[1] != "" {
+			q += " AND " + filter[0] + "=?"
+			args = append(args, filter[1])
+		}
+	}
+	return s.readRecords(q+" ORDER BY ts DESC,id DESC LIMIT ?", append(args, f.Limit)...)
 }

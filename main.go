@@ -10,6 +10,7 @@ import (
 	"home-router/internal/config"
 	"home-router/internal/history"
 	"home-router/internal/iface"
+	"home-router/internal/security"
 	"home-router/monitor"
 	"home-router/nat"
 	"home-router/network"
@@ -46,6 +47,14 @@ func main() {
 	} else {
 		defer store.Close()
 	}
+	journal, err := security.Open(cfg.Security, store)
+	if err != nil {
+		log.Printf("[security] journal unavailable: %v", err)
+	}
+	if journal != nil {
+		defer journal.Close()
+		journal.TryRecord(security.Event{Kind: "config.snapshot", Fingerprint: security.ForwardDigest(cfg.PortForwarding)})
+	}
 	log.Println("[1/7] 설정 파일 로드 완료")
 
 	// 2. LAN IP 설정
@@ -79,6 +88,14 @@ func main() {
 		lanIface.Attrs().Name,
 	)
 
+	if journal != nil {
+		for _, l := range append(pool.ActiveLeases(), pool.StaticLeaseList()...) {
+			journal.TryRecord(security.Event{Kind: "lease.initial", Device: journal.Device(l.MAC), Target: l.IP})
+		}
+		pool.OnLease = func(kind, mac, ip string) {
+			journal.TryRecord(security.Event{Kind: "lease." + kind, Device: journal.Device(mac), Target: ip})
+		}
+	}
 	// WAN 링크 활성화 (DHCP 클라이언트가 DISCOVER 송신하려면 link UP 필요)
 	if err := network.LinkUp(wanIface); err != nil {
 		log.Fatalf("WAN 인터페이스 활성화에 실패했습니다: %v", err)
@@ -112,6 +129,20 @@ func main() {
 		dnsQueryLog = hdns.NewQueryLog(cfg.Dns.LogSize)
 		dnsQueryLog.Store = store
 		dnsQueryLog.Label = pool.Label
+		if journal != nil {
+			dnsQueryLog.Device = func(ip string) string { return journal.Device(pool.DeviceMAC(ip)) }
+			dnsBlocker.OnReload = func(ok, cached bool, last time.Time) {
+				result := "failure"
+				if ok {
+					result = "success"
+				}
+				summary := fmt.Sprintf("snapshot=%t", cached)
+				if !last.IsZero() {
+					summary += " lastSuccess=" + last.UTC().Format(time.RFC3339)
+				}
+				journal.TryRecord(security.Event{Kind: "dns.reload", Outcome: result, Target: "blocklist", After: summary})
+			}
+		}
 
 		listenAddr := cfg.Dns.Listen
 		if len(listenAddr) == 0 {
@@ -184,6 +215,15 @@ func main() {
 	)
 
 	// conntrack 바이트 카운터 활성화
+	if journal != nil {
+		ddnsMgr.OnUpdate = func(provider, ip string, ok bool) {
+			result := "failure"
+			if ok {
+				result = "success"
+			}
+			journal.TryRecord(security.Event{Kind: "ddns.update", Outcome: result, Target: ip, Service: provider})
+		}
+	}
 	go ddnsMgr.Run(ctx)
 	monitor.EnableConntrackAcct()
 
@@ -223,6 +263,56 @@ func main() {
 		capture = monitor.NewCapture(sub, wanIface.Attrs().Name, targets, accessLog, geoCache)
 	}
 	resetCapture(cfg.PortForwarding)
+	outbound := &monitor.Outbound{}
+	if journal != nil {
+		outbound.OnSample = func(bytes map[string]int64) {
+			if !journal.Sampling() {
+				return
+			}
+			for ip, n := range bytes {
+				if dev := journal.Device(pool.DeviceMAC(ip)); dev != "" {
+					journal.TryRecord(security.Event{Kind: "sample.outbound", Device: dev, Count: n})
+				}
+			}
+		}
+		go func() {
+			ticker := time.NewTicker(10 * time.Second)
+			defer ticker.Stop()
+			start := time.Now()
+			var lastCheck time.Time
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+				stDDNS := ddnsMgr.Status()
+				if stDDNS.Enabled && stDDNS.LastIP != "" && stDDNS.LastIP != stDDNS.LastSuccessIP && !stDDNS.ChangedAt.IsZero() && time.Since(stDDNS.ChangedAt) >= time.Minute && time.Since(lastCheck) >= time.Minute {
+					lastCheck = time.Now()
+					journal.TryRecord(security.Event{Kind: "ddns.mismatch", Service: stDDNS.Provider, Target: stDDNS.LastIP, Count: time.Since(stDDNS.ChangedAt).Milliseconds()})
+				}
+				var drops uint64
+				if dnsQueryLog != nil {
+					drops = dnsQueryLog.Dropped.Load()
+				}
+				journal.Check("SSE", true, true, accessLog.Dropped.Load()+drops)
+				journal.Check("audit", true, true, journal.Dropped())
+				st := store.Status()
+				lost, _ := st["dropped"].(uint64)
+				journal.Check("events.db", true, st["available"] == true, lost)
+				journal.Check("GeoIP", cfg.Monitor.Enabled, geoCache.Version() != 0, 0)
+				if time.Since(start) >= time.Minute {
+					journal.Check("WAN", cfg.Monitor.Enabled, accessLog.Running(), 0)
+					journal.Check("DNS", cfg.Dns.Enabled, dnsServer.Ready(), 0)
+					journal.Check("inspection", cfg.Monitor.DeepInspect, accessLog.Inspecting() || !accessLog.HasTargets(), 0)
+				}
+			}
+		}()
+	}
+	if cfg.Monitor.Enabled {
+		go outbound.Run(ctx, cfg.Network.Lan.Subnet, geoCache)
+	}
+
 	// 6. Web UI 서버 시작
 	var apiServer *api.Server
 	if cfg.Web.Enabled {
@@ -240,6 +330,7 @@ func main() {
 		apiServer = api.NewServer(cfg, pool, dnsCache, dnsQueryLog, dnsBlocker, dnsServer,
 			wanIface.Attrs().Name, lanIface.Attrs().Name, staticFS,
 			ddnsMgr, accessLog, geoCache)
+		apiServer.SetJournal(journal, outbound)
 		apiServer.SetNetworkHooks(apply, resetCapture)
 		go apiServer.Start(ctx, listen)
 		log.Printf("[6/7] Web UI 기동 요청 (%s)", listen)
@@ -311,6 +402,7 @@ func main() {
 				if err != nil {
 					return err
 				}
+				journal.TryRecord(security.Event{Kind: "wan.address", Before: announced, After: addr, Target: addr, Outcome: "success"})
 				announced = addr
 				ddnsMgr.UpdateIP(addr)
 			}

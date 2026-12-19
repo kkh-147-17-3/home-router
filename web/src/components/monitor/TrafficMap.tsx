@@ -1,3 +1,6 @@
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { securityGet } from '../../api/client'
+import { useSecurity, type Overview } from '../../pages/security/feed'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Segmented, Select, Tag } from 'antd'
 import { geoMercator, geoPath, geoCentroid, geoGraticule10 } from 'd3-geo'
@@ -35,7 +38,14 @@ const smallAreas: Record<string, [number, number]> = {
 }
 const origin = [500, 250]
 const grid = geoGraticule10()
-type Arrow = { code: string; incoming: boolean; time: number; value: number }
+type Arrow = {
+  alertId?: string
+  risk?: string
+  code: string
+  incoming: boolean
+  time: number
+  value: number
+}
 const demo: Arrow[] = ['JP', 'US', 'CN', 'DE', 'AU', 'VN', 'IN', 'CA', 'JP', 'GB'].map((code, i) => ({
   code,
   incoming: i % 2 === 0,
@@ -106,7 +116,7 @@ function World({
         </path>
       ))}
       <g pointerEvents="none">
-        {arrows.map(({ code, incoming, value }) => {
+        {arrows.map(({ code, incoming, value, risk, alertId }) => {
           const point = points.get(code)
           if (!point || code === 'KR') return null
           const [x, y] = point
@@ -114,15 +124,21 @@ function World({
           const dx = end[0] - start[0],
             dy = end[1] - start[1]
           const distance = Math.hypot(dx, dy)
-          const bend = Math.max(0.28, 28 / Math.max(1, distance))
+          const bend = Math.max(0.28, 28 / Math.max(1, distance)) + (risk ? 0.18 : 0)
           const cx = (x + 500) / 2 + dy * bend,
             cy = (y + 250) / 2 - dx * bend
           const path = 'M' + start.join(',') + ' Q' + cx + ',' + cy + ' ' + end.join(',')
-          const color = incoming ? '#39ead8' : '#ffbd59'
+          const color = risk
+            ? ['high', 'critical'].includes(risk)
+              ? '#ff665c'
+              : '#ffe568'
+            : incoming
+              ? '#39ead8'
+              : '#ffbd59'
           const angle = (Math.atan2(dy, dx) * 180) / Math.PI
           const midpoint = [(start[0] + 2 * cx + end[0]) / 4, (start[1] + 2 * cy + end[1]) / 4]
           return (
-            <g key={code + incoming} color={color}>
+            <g key={code + incoming + (alertId || '')} color={color}>
               <path
                 d={path}
                 fill="none"
@@ -165,9 +181,23 @@ function World({
   )
 }
 
-export default function TrafficMap() {
+export default function TrafficMap({ compact = false }: { compact?: boolean }) {
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
+  const { summary, tick, health: journal } = useSecurity()
   const [hours, setHours] = useState(24)
-  const [choice, choose] = useState('')
+  const [choice, choose] = useState(() => params.get('country') || '')
+  const { data: region } = usePolling(
+    useCallback(
+      () =>
+        journal?.available && hours !== 24
+          ? securityGet<Overview>('overview', { range: hours === 1 ? '1h' : '7d' })
+          : Promise.resolve(null),
+      [hours, tick, journal?.available]
+    ),
+    30000
+  )
+  const risks = hours === 24 ? summary : region
   const [filter, setFilter] = useState<{ port: number; protocol: string } | null>(null)
   const setChoice = (code: string) => {
     choose(code)
@@ -224,22 +254,27 @@ export default function TrafficMap() {
   const arrows = useMemo(() => {
     if (preview) return demo
     const merged = new Map<string, Arrow>()
+    const paths = new Map(summary?.paths?.map((p) => [p.eventId, p]))
     const hits = incoming
       .filter((e) => e.kind === 'wan')
       .map((e) => ({
         code: e.countryCode || '??',
+        alertId: paths.get(e.eventId)?.alertId,
+        risk: paths.get(e.eventId)?.severity,
         incoming: true,
         time: Date.parse(e.ingestedAt) - clockOffset,
         value: 1,
       }))
     for (const a of [...flows, ...hits]) {
       if (!Number.isFinite(a.time) || a.time < now - 9000) continue
-      const key = a.code + a.incoming
+      const key = a.code + a.incoming + (('alertId' in a && a.alertId) || '')
       merged.set(key, { ...a, value: (merged.get(key)?.value ?? 0) + a.value })
     }
     return [...merged.values()].sort((a, b) => b.time - a.time)
-  }, [preview, now, incoming, flows, clockOffset])
-  const shown = arrows.filter((a) => direction === '양방향' || a.incoming === (direction === '수신'))
+  }, [preview, now, incoming, flows, clockOffset, summary])
+  const shown: Arrow[] = arrows.filter(
+    (a) => direction === '양방향' || a.incoming === (direction === '수신')
+  )
   const running = health?.enabled && health.running && connected && !healthError
   const storage = health?.storage
   const warnings = [
@@ -300,13 +335,27 @@ export default function TrafficMap() {
           zoom={zoom}
           selected={preview ? '' : selected}
           arrows={shown.slice(0, 32)}
-          onSelect={setChoice}
+          onSelect={(code) =>
+            compact && !preview
+              ? navigate('/security?country=' + encodeURIComponent(code))
+              : setChoice(code)
+          }
         />
         <div className="tm-feed">
           {shown.length === 0 && <span>최근 9초간 표시할 활동이 없습니다.</span>}
           {shown.slice(0, 8).map((a) => (
-            <button key={a.code + a.incoming} onClick={() => setChoice(a.code)}>
+            <button
+              key={a.code + a.incoming + (a.alertId || '')}
+              onClick={() =>
+                a.alertId
+                  ? navigate('/security/alerts/' + a.alertId)
+                  : compact && !preview
+                    ? navigate('/security?country=' + encodeURIComponent(a.code))
+                    : setChoice(a.code)
+              }
+            >
               <b style={{ color: a.incoming ? '#39ead8' : '#ffbd59' }}>
+                {a.alertId ? '⚠ ' : ''}
                 {a.incoming ? name(a.code) + ' → KR' : 'KR → ' + name(a.code)}
               </b>
               {a.incoming ? a.value + '건' : amount(a.value)}
@@ -322,6 +371,25 @@ export default function TrafficMap() {
         </a>
       </div>
       {!preview && (
+        <div className="soc-filters">
+          {compact && <Link to="/security">전체 지도 →</Link>}
+          {risks?.countries?.map((c) => (
+            <Link
+              className={'soc-level ' + (c.level >= 3 ? 'critical' : 'medium')}
+              key={c.country}
+              to={
+                '/security/alerts?status=open&country=' +
+                encodeURIComponent(c.country) +
+                '&since=' +
+                (risks.asOf - hours * 3600000)
+              }
+            >
+              {name(c.country)} · 경보 {c.total}
+            </Link>
+          ))}
+        </div>
+      )}
+      {!preview && !compact && (
         <>
           <div className="tm-head">
             <h3>

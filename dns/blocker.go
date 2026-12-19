@@ -22,6 +22,7 @@ import (
 )
 
 type Blocker struct {
+	OnReload  func(success, hasSnapshot bool, lastSuccess time.Time)
 	domains   map[string]bool
 	presets   map[string]string
 	enabled   []string
@@ -127,7 +128,16 @@ func (b *Blocker) Reload() (err error) {
 		return errors.New("reload running")
 	}
 	defer b.reload.Unlock()
-	defer func() { b.mu.Lock(); b.failed = err != nil; b.mu.Unlock() }()
+	defer func() {
+		b.mu.Lock()
+		b.failed = err != nil
+		cached := len(b.domains) > 0
+		last := b.lastSuccess
+		b.mu.Unlock()
+		if b.OnReload != nil && len(b.sources) > 0 {
+			b.OnReload(err == nil, cached, last)
+		}
+	}()
 	domains := map[string]bool{}
 	for _, source := range b.sources {
 		var reader io.ReadCloser

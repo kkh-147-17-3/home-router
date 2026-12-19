@@ -9,6 +9,7 @@ import (
 // Samples contain only increases on LAN-originated flows. The initial sample
 // establishes the baseline, so existing totals are never replayed as traffic.
 type Outbound struct {
+	OnSample func(map[string]int64)
 	mu       sync.RWMutex
 	sample   Sample
 	previous map[flow]int64
@@ -31,6 +32,7 @@ func (o *Outbound) Snapshot() Sample {
 func (o *Outbound) update(rows []ConnEntry, geo *GeoIPCache, err error) {
 	sample := Sample{Time: time.Now().UnixMilli(), Bytes: map[string]int64{}, State: "ok"}
 	next := make(map[flow]int64, len(rows))
+	bytes := map[string]int64{}
 	if err != nil {
 		sample.State = "unavailable"
 		next = nil
@@ -40,6 +42,7 @@ func (o *Outbound) update(rows []ConnEntry, geo *GeoIPCache, err error) {
 				sample.State = "partial"
 				continue
 			}
+			bytes[v.SrcIP] += 0
 			key := flow{v.SrcIP, v.DstIP, v.Protocol, v.SrcPort, v.DstPort}
 			next[key] = v.BytesSent
 			if o.previous == nil {
@@ -51,7 +54,11 @@ func (o *Outbound) update(rows []ConnEntry, geo *GeoIPCache, err error) {
 			}
 			code := geo.Lookup(v.DstIP).CountryCode
 			sample.Bytes[code] += delta
+			bytes[v.SrcIP] += delta
 		}
+	}
+	if o.OnSample != nil && sample.State == "ok" && o.previous != nil {
+		o.OnSample(bytes)
 	}
 	o.previous = next
 	o.mu.Lock()

@@ -12,6 +12,7 @@ type AccessEntry struct {
 	history.Event
 	Kind        string    `json:"kind"`
 	SourcePort  int       `json:"sourcePort"`
+	SharedProxy bool      `json:"sharedProxy,omitempty"`
 	PeerIP      string    `json:"peerIp,omitempty"`
 	Service     string    `json:"service,omitempty"`
 	Timestamp   time.Time `json:"timestamp"`
@@ -239,4 +240,10 @@ func (a *AccessLog) Targets(targets []CaptureTarget) {
 	a.serviceMu.Lock()
 	a.services = lookup
 	a.serviceMu.Unlock()
+}
+
+func (a *AccessLog) HasTargets() bool {
+	a.serviceMu.RLock()
+	defer a.serviceMu.RUnlock()
+	return len(a.services) > 0
 }

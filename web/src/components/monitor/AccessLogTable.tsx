@@ -140,16 +140,18 @@ export default function AccessLogTable() {
         <Button icon={<ReloadOutlined />} onClick={refresh}>
           Refresh
         </Button>
+        <Space>
+          <Button disabled={!cursors.length} onClick={() => setCursors((c) => c.slice(0, -1))}>
+            Newer
+          </Button>
+          <Button
+            disabled={data?.length !== 200}
+            onClick={() => setCursors((c) => [...c, data![199].eventId])}
+          >
+            Older
+          </Button>
+        </Space>
       </Space>
-      <Button disabled={!cursors.length} onClick={() => setCursors((c) => c.slice(0, -1))}>
-        Newer
-      </Button>
-      <Button
-        disabled={data?.length !== 200}
-        onClick={() => setCursors((c) => [...c, data![199].eventId])}
-      >
-        Older
-      </Button>
       <Table
         key={cursors.length}
         scroll={{ x: 900 }}
