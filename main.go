@@ -238,7 +238,8 @@ func main() {
 	defer geoCache.Close()
 
 	if cfg.Monitor.Enabled {
-		monitor.NewWatcher(ctx, wanIface.Attrs().Name, accessLog, geoCache)
+		watcher := monitor.NewWatcher(ctx, wanIface.Attrs().Name, accessLog, geoCache)
+		defer watcher.Stop()
 		log.Println("[Monitor] WAN 접근 모니터링 시작")
 	}
 

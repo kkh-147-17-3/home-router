@@ -170,6 +170,7 @@ export interface AccessEntry {
   url?: string
   viaProxy?: string
   action: string
+  verdictSource?: string
   reason: string
 }
 

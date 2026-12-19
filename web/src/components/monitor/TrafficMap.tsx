@@ -12,6 +12,7 @@ import { getAccessLog, getGeo, getMonitorHealth, getOutbound } from '../../api/c
 import type { AccessEntry } from '../../api/types'
 import { usePolling } from '../../hooks/usePolling'
 import { useSSE } from '../../hooks/useSSE'
+import FirewallVerdict from './FirewallVerdict'
 import './TrafficMap.css'
 
 const atlas = countries as unknown as Topology<{ countries: GeometryCollection }>
@@ -291,6 +292,7 @@ export default function TrafficMap({ compact = false }: { compact?: boolean }) {
     (storage && !storage.available) || reportError ? '저장소 사용 불가' : '',
     storage?.dropped ? '저장 누락 ' + storage.dropped + '건' : '',
     health?.streamDrops ? '스트림 누락 ' + health.streamDrops + '건' : '',
+    health?.traceOverruns ? '방화벽 추적 버퍼 초과 ' + health.traceOverruns + '회' : '',
     outError || out?.state === 'unavailable'
       ? '송신량 수집 실패'
       : out?.state === 'partial'
@@ -430,6 +432,11 @@ export default function TrafficMap({ compact = false }: { compact?: boolean }) {
             {health?.geoBuiltAt ? ' · GeoIP ' + new Date(health.geoBuiltAt).toLocaleDateString() : ''}
             {to && ' · 조회 기준 ' + new Date(to).toLocaleTimeString()}
             {storage?.first && report && storage.first > report.from ? ' · 일부 기간만 기록됨' : ''}
+            <div>
+              {health?.enabled && health.running && health.verdictTracing === false
+                ? '현재 방화벽 판정을 수집할 수 없어 새 기록은 미확인으로 표시됩니다.'
+                : '허용은 방화벽을 통과했다는 뜻입니다. 서비스 접속 성공 여부는 별도로 확인해야 합니다.'}
+            </div>
           </div>
           {detailError && <Alert type="error" message="상세 기록을 불러오지 못했습니다" />}
           {selected && (
@@ -458,7 +465,7 @@ export default function TrafficMap({ compact = false }: { compact?: boolean }) {
                 {e.service ? e.service + ' · ' : ''}
                 {e.protocol.toUpperCase()} / {e.destPort || '—'}
               </span>
-              <span>판정 미확인</span>
+              <FirewallVerdict entry={e} korean />
             </div>
           ))}
         </>

@@ -161,6 +161,8 @@ export type Region = { code: string; count: number; unique: number; port: number
 export type GeoReport = { from: number; to: number; groups: Region[] }
 export type MonitorHealth = {
   serverTime: number
+  verdictTracing?: boolean
+  traceOverruns?: number
   enabled: boolean
   running: boolean
   inspection: boolean

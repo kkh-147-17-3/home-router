@@ -4,6 +4,7 @@ import { ReloadOutlined } from '@ant-design/icons'
 import { usePolling } from '../../hooks/usePolling'
 import { getAccessLog } from '../../api/client'
 import type { AccessEntry } from '../../api/types'
+import FirewallVerdict from './FirewallVerdict'
 
 function CountryFlag({ code }: { code?: string; country?: string }) {
   return code && <Tag>{code === 'XX' ? 'Private' : code === '??' ? 'Unknown' : code}</Tag>
@@ -89,16 +90,9 @@ export default function AccessLogTable() {
     },
     {
       title: 'Verdict',
-      dataIndex: 'action',
       key: 'action',
-      width: 80,
-      render: (v: string) => (
-        <Tag
-          color={v === 'DROP' ? 'red' : v === 'ACCEPT' ? 'green' : v === 'FORWARD' ? 'blue' : 'default'}
-        >
-          {v}
-        </Tag>
-      ),
+      width: 108,
+      render: (_: unknown, entry: AccessEntry) => <FirewallVerdict entry={entry} />,
     },
   ]
 

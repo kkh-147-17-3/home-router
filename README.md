@@ -47,7 +47,7 @@ NIC 2개(WAN/LAN)를 꽂은 평범한 리눅스 PC를 **가정용 공유기로 �
 | **DHCP 클라이언트** | WAN 인터페이스 IP 자동 획득·갱신 | 임대 50% 시점 갱신, 지수 백오프 재시도, **WAN IP 변경 이벤트 전파** | `dhcp/client.go` |
 | **DNS 서버** | 업스트림 포워딩 + 로컬 캐시 + 광고 차단 | TTL 기반 캐시(히트율 추적, 업스트림 실패 시 stale 폴백), blocklist(StevenBlack 등) + 화이트리스트, 쿼리 로그, 역방향 DNS | `dns/server.go`, `dns/cache.go`, `dns/blocker.go`, `dns/querylog.go` |
 | **DDNS** | WAN IP 변경 시 외부 DNS 레코드 자동 갱신 | Cloudflare / DuckDNS / 커스텀 웹훅 지원, 토큰 마스킹, 수동 강제 갱신 | `ddns/ddns.go` |
-| **트래픽 모니터링** | 인바운드 접속·호스트별 트래픽 추적 | iptables LOG 파싱 + `/proc/net/nf_conntrack` 직접 파싱, 호스트·목적지별 집계, **국가별 실시간 지도**와 로컬 GeoIP, SQLite 이력 | `monitor/watcher.go`, `monitor/traffic.go`, `monitor/geoip.go` |
+| **트래픽 모니터링** | 인바운드 접속·호스트별 트래픽 추적 | nftables로 WAN 방화벽 판정 수집, conntrack 기반 트래픽 집계, **국가별 실시간 지도**와 로컬 GeoIP, SQLite 이력 | `monitor/verdict_linux.go`, `monitor/traffic.go`, `monitor/geoip.go` |
 | **인증** | 대시보드 접근 보호 | LAN 전용 HTTPS, bcrypt 필수, Secure·HttpOnly 쿠키, 30분 유휴 및 24시간 절대 만료 | `api/middleware.go` |
 | **실시간 스트리밍** | 로그/쿼리 실시간 전송 | SSE로 DNS 쿼리 / 접속 로그 / 시스템 로그 라이브 스트림 | `api/server.go` |
 
@@ -109,7 +109,7 @@ WAN IP·활성 임대 수·DNS 질의 수·차단율을 통계 카드로 요약�
 
 ![가상 트래픽으로 재생한 지도](docs/screenshots/traffic-map.png)
 
-국가를 선택하면 1시간·24시간·7일 동안의 WAN 관측 수와 고유 IP, 상위 포트, 최근 10건을 확인할 수 있습니다. 포트 태그로 상세 목록을 좁힐 수 있습니다. 더 많은 이력은 Access Log에서 조회합니다. [수집 방식과 한계](docs/phase-3.md)를 참고하세요.
+국가를 선택하면 1시간·24시간·7일 동안의 WAN 관측 수와 고유 IP, 상위 포트, 최근 10건을 확인할 수 있습니다. WAN 관측 이력에는 방화벽이 내린 허용·차단·거부 판정이 표시됩니다. 판정 근거가 없는 기록은 미확인으로 남습니다. 포트 태그로 목록을 좁히거나 Access Log에서 이력을 더 조회할 수 있습니다. [수집 방식과 한계](docs/phase-3.md#wan-방화벽-판정)를 참고하세요.
 
 ### DDNS · 로그
 DDNS 상태/설정(Cloudflare·DuckDNS·커스텀), 시스템 로그 및 DNS 질의 **실시간 스트림(SSE)**.
@@ -158,7 +158,7 @@ web/           — React 프론트엔드 (Vite + Ant Design)
 
 - Linux, systemd, iptables와 iptables-restore, WAN/LAN 인터페이스 2개
 - Go 1.26.1 이상과 Node.js 22 이상, npm
-- 운영 시 root 권한. WAN 관측에는 커널 로그와 journalctl, 송신량에는 바이트 집계가 활성화된 nf_conntrack 및 `/proc/net/nf_conntrack` 또는 `conntrack` 명령이 필요합니다.
+- 운영 시 root 권한. WAN 판정 수집에는 소켓 소유 테이블과 추적을 지원하는 nftables 커널 및 nftables 또는 iptables-nft 규칙이 필요합니다. 추적을 시작할 수 없으면 iptables LOG와 journalctl로 관측만 기록합니다. 송신량에는 바이트 집계가 활성화된 nf_conntrack 및 `/proc/net/nf_conntrack` 또는 `conntrack` 명령이 필요합니다.
 
 ### 프론트엔드 빌드 재사용
 

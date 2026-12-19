@@ -142,6 +142,6 @@ flowchart TB
 | DHCP | `dhcp` | 서버(풀·고정임대·ARP 충돌탐지), 클라이언트(WAN IP) | `insomniacslk/dhcp` |
 | DNS | `dns` | 업스트림 포워딩 + TTL 캐시(stale 폴백) + 광고차단 + 쿼리로그 | `miekg/dns` |
 | DDNS | `ddns` | WAN IP 변경 시 외부 레코드 갱신 (Cloudflare/DuckDNS/웹훅) | HTTP |
-| 모니터 | `monitor` | iptables LOG + `/proc/net/nf_conntrack` 파싱, GeoIP | 외부 의존성 없음 |
+| 모니터 | `monitor` | [WAN 방화벽 판정](phase-3.md#wan-방화벽-판정), conntrack 트래픽 집계, GeoIP | nftables 추적을 사용할 수 없으면 iptables LOG와 journalctl로 관측 |
 | API | `api` | REST + SSE, bcrypt 세션 인증, 정적 서빙 | `net/http` |
 | UI | `web` | React 19 + Vite + Ant Design, `go:embed dist/*` | — |

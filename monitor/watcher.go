@@ -22,12 +22,13 @@ var (
 	protoRe = regexp.MustCompile(`PROTO=(\S+)`)
 )
 
-// Watcher adds iptables LOG rules and parses kernel log for WAN access attempts.
+// Watcher uses a single source for WAN observations, even when tracing fails.
 type Watcher struct {
 	wanIface  string
 	accessLog *AccessLog
 	geoCache  *GeoIPCache
 	cancel    context.CancelFunc
+	done      chan struct{}
 }
 
 // NewWatcher creates a Watcher and starts monitoring.
@@ -38,6 +39,7 @@ func NewWatcher(ctx context.Context, wanIface string, accessLog *AccessLog, geoC
 		accessLog: accessLog,
 		geoCache:  geoCache,
 		cancel:    cancel,
+		done:      make(chan struct{}),
 	}
 
 	go w.watchLogs(ctx)
@@ -46,15 +48,6 @@ func NewWatcher(ctx context.Context, wanIface string, accessLog *AccessLog, geoC
 }
 
 func (w *Watcher) addLogRules() bool {
-	// Remove existing rules first (idempotent)
-	exec.Command("iptables", "-D", "INPUT", "-i", w.wanIface,
-		"-m", "state", "--state", "NEW",
-		"-j", "LOG", "--log-prefix", logPrefix).Run()
-	exec.Command("iptables", "-D", "FORWARD", "-i", w.wanIface,
-		"-m", "state", "--state", "NEW",
-		"-j", "LOG", "--log-prefix", logPrefix).Run()
-
-	// Add LOG rules
 	if err := exec.Command("iptables", "-I", "INPUT", "-i", w.wanIface,
 		"-m", "state", "--state", "NEW",
 		"-j", "LOG", "--log-prefix", logPrefix).Run(); err != nil {
@@ -80,6 +73,14 @@ func (w *Watcher) removeLogRules() {
 }
 
 func (w *Watcher) watchLogs(ctx context.Context) {
+	defer close(w.done)
+	// Remove stale observation-only rules from an unclean shutdown or upgrade.
+	w.removeLogRules()
+	err := w.traceWAN(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	log.Printf("[Monitor] WAN verdict tracing unavailable (%v), using observation-only logging", err)
 	defer w.removeLogRules()
 	for ctx.Err() == nil && !w.addLogRules() {
 		w.removeLogRules()
@@ -121,13 +122,7 @@ func (w *Watcher) runJournalctl(ctx context.Context) error {
 	for scanner.Scan() {
 		line := scanner.Text()
 		if entry, ok := parseLine(line); ok {
-			geo := w.geoCache.Lookup(entry.SourceIP)
-			entry.SharedProxy = w.geoCache.Trusted(entry.SourceIP)
-			entry.Country = geo.Country
-			entry.CountryCode = geo.CountryCode
-			entry.Org = geo.Org
-			entry.PortName = wellKnownPort(entry.DestPort, entry.Protocol)
-			w.accessLog.Add(entry)
+			w.record(entry)
 		}
 	}
 
@@ -135,6 +130,16 @@ func (w *Watcher) runJournalctl(ctx context.Context) error {
 		_ = cmd.Process.Kill()
 	}
 	return cmd.Wait()
+}
+
+func (w *Watcher) record(entry AccessEntry) {
+	geo := w.geoCache.Lookup(entry.SourceIP)
+	entry.SharedProxy = w.geoCache.Trusted(entry.SourceIP)
+	entry.Country = geo.Country
+	entry.CountryCode = geo.CountryCode
+	entry.Org = geo.Org
+	entry.PortName = wellKnownPort(entry.DestPort, entry.Protocol)
+	w.accessLog.Add(entry)
 }
 
 func parseLine(line string) (AccessEntry, bool) {
@@ -189,5 +194,6 @@ func parseLine(line string) (AccessEntry, bool) {
 func (w *Watcher) Stop() {
 	if w.cancel != nil {
 		w.cancel()
+		<-w.done
 	}
 }

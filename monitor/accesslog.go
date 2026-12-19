@@ -10,41 +10,44 @@ import (
 
 type AccessEntry struct {
 	history.Event
-	Kind        string    `json:"kind"`
-	SourcePort  int       `json:"sourcePort"`
-	SharedProxy bool      `json:"sharedProxy,omitempty"`
-	PeerIP      string    `json:"peerIp,omitempty"`
-	Service     string    `json:"service,omitempty"`
-	Timestamp   time.Time `json:"timestamp"`
-	SourceIP    string    `json:"sourceIp"`
-	Country     string    `json:"country,omitempty"`
-	CountryCode string    `json:"countryCode,omitempty"`
-	Org         string    `json:"org,omitempty"`
-	DestIP      string    `json:"destIp,omitempty"`
-	DestPort    int       `json:"destPort"`
-	PortName    string    `json:"portName,omitempty"`
-	Protocol    string    `json:"protocol"`
-	Host        string    `json:"host,omitempty"`     // TLS SNI 또는 HTTP Host 헤더 (목적지 도메인)
-	URL         string    `json:"url,omitempty"`      // 평문 HTTP 요청 경로 (METHOD path)
-	ViaProxy    string    `json:"viaProxy,omitempty"` // 프록시 경유 시 엣지 IP (예: Cloudflare). SourceIP는 원본 클라이언트
-	Action      string    `json:"action"`
-	Reason      string    `json:"reason"`
+	Kind          string    `json:"kind"`
+	SourcePort    int       `json:"sourcePort"`
+	SharedProxy   bool      `json:"sharedProxy,omitempty"`
+	PeerIP        string    `json:"peerIp,omitempty"`
+	Service       string    `json:"service,omitempty"`
+	Timestamp     time.Time `json:"timestamp"`
+	SourceIP      string    `json:"sourceIp"`
+	Country       string    `json:"country,omitempty"`
+	CountryCode   string    `json:"countryCode,omitempty"`
+	Org           string    `json:"org,omitempty"`
+	DestIP        string    `json:"destIp,omitempty"`
+	DestPort      int       `json:"destPort"`
+	PortName      string    `json:"portName,omitempty"`
+	Protocol      string    `json:"protocol"`
+	Host          string    `json:"host,omitempty"`     // TLS SNI 또는 HTTP Host 헤더 (목적지 도메인)
+	URL           string    `json:"url,omitempty"`      // 평문 HTTP 요청 경로 (METHOD path)
+	ViaProxy      string    `json:"viaProxy,omitempty"` // 프록시 경유 시 엣지 IP (예: Cloudflare). SourceIP는 원본 클라이언트
+	Action        string    `json:"action"`
+	VerdictSource string    `json:"verdictSource,omitempty"`
+	Reason        string    `json:"reason"`
 }
 
 type AccessLog struct {
-	entries     []AccessEntry
-	pos         int
-	count       int
-	maxSize     int
-	mu          sync.Mutex
-	serviceMu   sync.RWMutex
-	services    map[string]string
-	running     atomic.Bool
-	inspection  atomic.Bool
-	Store       *history.Store
-	Dropped     atomic.Uint64
-	subscribers map[chan AccessEntry]struct{}
-	subMu       sync.RWMutex
+	entries       []AccessEntry
+	pos           int
+	count         int
+	maxSize       int
+	mu            sync.Mutex
+	serviceMu     sync.RWMutex
+	services      map[string]string
+	running       atomic.Bool
+	tracing       atomic.Bool
+	inspection    atomic.Bool
+	Store         *history.Store
+	Dropped       atomic.Uint64
+	TraceOverruns atomic.Uint64
+	subscribers   map[chan AccessEntry]struct{}
+	subMu         sync.RWMutex
 }
 
 func NewAccessLog(maxSize int) *AccessLog {
@@ -223,9 +226,10 @@ func topNItems(m map[string]int, n int) []TopItem {
 }
 
 func (a *AccessLog) Running() bool    { return a.running.Load() }
+func (a *AccessLog) Tracing() bool    { return a.tracing.Load() }
 func (a *AccessLog) Inspecting() bool { return a.inspection.Load() }
 
-// Journal FORWARD records have already undergone DNAT. Multiple external
+// WAN FORWARD records have already undergone DNAT. Multiple external
 // mappings may share a destination, so only label unambiguous targets.
 func (a *AccessLog) Targets(targets []CaptureTarget) {
 	lookup := map[string]string{}

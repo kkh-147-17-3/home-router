@@ -65,7 +65,13 @@ func (s *Server) handleGeo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"from": f.From, "to": f.To, "groups": rows})
 }
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"serverTime": time.Now().UnixMilli(), "enabled": s.cfg.Monitor.Enabled, "running": s.accessLog.Running(), "inspection": s.accessLog.Inspecting(), "deepInspect": s.cfg.Monitor.DeepInspect, "geoBuiltAt": s.geoCache.Version(), "storage": s.history.Status(), "streamDrops": s.accessLog.Dropped.Load()})
+	writeJSON(w, map[string]any{
+		"serverTime": time.Now().UnixMilli(), "enabled": s.cfg.Monitor.Enabled,
+		"running": s.accessLog.Running(), "verdictTracing": s.accessLog.Tracing(),
+		"traceOverruns": s.accessLog.TraceOverruns.Load(),
+		"inspection":    s.accessLog.Inspecting(), "deepInspect": s.cfg.Monitor.DeepInspect,
+		"geoBuiltAt": s.geoCache.Version(), "storage": s.history.Status(), "streamDrops": s.accessLog.Dropped.Load(),
+	})
 }
 
 func (s *Server) handleMonitorStats(w http.ResponseWriter, r *http.Request) {
