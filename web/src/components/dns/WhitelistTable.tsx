@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Table, Button, Input, Popconfirm, message } from 'antd'
+import { Table, Button, Input, Popconfirm, App } from 'antd'
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons'
 import { addWhitelist, removeWhitelist } from '../../api/client'
 
@@ -9,6 +9,7 @@ interface Props {
 }
 
 export default function WhitelistTable({ entries, onRefresh }: Props) {
+  const { message } = App.useApp()
   const [domain, setDomain] = useState('')
 
   const handleAdd = async () => {
@@ -36,7 +37,7 @@ export default function WhitelistTable({ entries, onRefresh }: Props) {
   const data = entries.map(e => ({ domain: e }))
 
   return (
-    <div>
+    <div className="router-panel">
       <div className="mb-4 flex max-w-sm gap-2">
         <Input
           placeholder="example.com"

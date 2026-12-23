@@ -1,6 +1,6 @@
 import {SecurityBadge} from '../../pages/security/feed'
 import { useState } from 'react'
-import { Drawer, Grid, message } from 'antd'
+import { Drawer, Grid, App } from 'antd'
 import {
   LogoutOutlined,
   DashboardOutlined,
@@ -42,6 +42,7 @@ function Brand() {
 }
 
 export default function Sidebar({ logout }: { logout: () => void }) {
+  const { message } = App.useApp()
   const [open, setOpen] = useState(false)
   const { lg } = Grid.useBreakpoint()
   const close = () => setOpen(false)

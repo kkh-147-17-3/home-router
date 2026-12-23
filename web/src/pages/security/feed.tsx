@@ -154,7 +154,7 @@ export function SecurityBadge({ close }: { close: () => void }) {
   const count = summary?.counts?.reduce((n, v) => n + v.fresh, 0) ?? 0
   return (
     <Link to="/security/alerts?status=new" onClick={close}>
-      <BellOutlined /> Alerts <Badge count={count} showZero color={count ? '#b6372f' : '#63757b'} />
+      <BellOutlined /> Alerts <Badge count={count} showZero color={count ? 'var(--router-danger)' : 'var(--router-muted)'} />
       {(error || (health && !health.available)) && ' · !'}
     </Link>
   )

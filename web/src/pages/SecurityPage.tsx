@@ -1,8 +1,10 @@
 import { NavLink, useLocation } from 'react-router-dom'
+import PageHeader from '../design-system/PageHeader'
+import RouteTabs from '../design-system/RouteTabs'
 import SecurityConsole from './security/Console'
 import './security/console.css'
 import { useCallback, useState } from 'react'
-import { Card, Statistic, Row, Col, Table, Button, Tag } from 'antd'
+import { Alert, Card, Statistic, Row, Col, Table, Button, Tag } from 'antd'
 import {
   AlertOutlined,
   UserOutlined,
@@ -29,7 +31,7 @@ function TrafficTab() {
   const fetcher = useCallback(() => getTraffic(), [])
   const { data: traffic, refresh, error } = usePolling(fetcher, 5000)
 
-  if (error) return <div role="alert">Connection data unavailable</div>
+  if (error) return <Alert type="error" message="Connection data unavailable" />
   const hostColumns = [
     {
       title: 'Host',
@@ -119,8 +121,8 @@ function TrafficTab() {
 
   return (
     <div>
-      <Row gutter={16} className="mb-4">
-        <Col span={8}>
+      <Row gutter={[16, 12]} className="mb-4">
+        <Col xs={24} sm={8}>
           <Card size="small">
             <Statistic
               title="Active LAN flows · Sent"
@@ -129,7 +131,7 @@ function TrafficTab() {
             />
           </Card>
         </Col>
-        <Col span={8}>
+        <Col xs={24} sm={8}>
           <Card size="small">
             <Statistic
               title="Active LAN flows · Received"
@@ -138,7 +140,7 @@ function TrafficTab() {
             />
           </Card>
         </Col>
-        <Col span={8}>
+        <Col xs={24} sm={8}>
           <Card size="small">
             <Statistic title="Active Connections" value={traffic?.totalConnections ?? 0} />
           </Card>
@@ -146,7 +148,7 @@ function TrafficTab() {
       </Row>
 
       <div className="mb-2 flex justify-between items-center">
-        <h4 className="m-0 font-semibold">Per-Host Traffic</h4>
+        <h4 className="router-heading">Per-Host Traffic</h4>
         <Button icon={<ReloadOutlined />} size="small" onClick={refresh}>
           Refresh
         </Button>
@@ -161,7 +163,7 @@ function TrafficTab() {
         pagination={false}
       />
 
-      <h4 className="mt-6 mb-2 font-semibold">Top Destinations (All Hosts)</h4>
+      <h4 className="router-heading" style={{ marginBlock: 'var(--router-space-6) var(--router-space-2)' }}>Top Destinations (All Hosts)</h4>
       <Table
         scroll={{ x: 760 }}
         dataSource={traffic?.topDestinations || []}
@@ -177,7 +179,7 @@ function TrafficTab() {
 function ConnectionsTab() {
   const fetcher = useCallback(() => getConnections(), [])
   const { data, refresh, error } = usePolling(fetcher, 5000)
-  if (error) return <div role="alert">Connection data unavailable</div>
+  if (error) return <Alert type="error" message="Connection data unavailable" />
 
   const columns = [
     { title: 'Source IP', dataIndex: 'srcIp', key: 'src' },
@@ -208,7 +210,7 @@ function ConnectionsTab() {
       dataIndex: 'state',
       key: 'state',
       render: (v: string) => (
-        <Tag color={v === 'ESTABLISHED' ? 'green' : v === 'TIME_WAIT' ? 'orange' : 'default'}>{v}</Tag>
+        <Tag color={v === 'ESTABLISHED' ? 'success' : v === 'TIME_WAIT' ? 'warning' : 'default'}>{v}</Tag>
       ),
     },
     {
@@ -246,22 +248,38 @@ function ConnectionsTab() {
   )
 }
 
-const tabs = [['overview','Overview'],['alerts','Alerts'],['events','Events'],['rules','Detection rules'],['sessions','Sessions'],['map','Traffic Map'],['traffic','Traffic'],['connections','Connections'],['live','Live Monitor'],['log','Access Log']]
-export default function SecurityPage(){
- const path=useLocation().pathname.split('/')[2]||'map'
- return <section className="soc">
- <nav aria-label="Security pages" className="soc-nav">{tabs.map(([key,label])=><NavLink key={key} end={key==='map'} to={key==='map'?'/security':'/security/'+key}>{label}</NavLink>)}</nav>
- {tabs.slice(0,5).some(([key])=>key===path)?<SecurityConsole page={path}/>:<MonitorTabs activeTab={path}/>}
- </section>
+const tabs = [
+  ['overview', 'Overview'], ['alerts', 'Alerts'], ['events', 'Events'], ['rules', 'Detection rules'],
+  ['sessions', 'Sessions'], ['map', 'Traffic Map'], ['traffic', 'Traffic'], ['connections', 'Connections'],
+  ['live', 'Live Monitor'], ['log', 'Access Log'],
+]
+
+export default function SecurityPage() {
+  const path = useLocation().pathname.split('/')[2] || 'map'
+  return (
+    <section className="router-page soc">
+      <PageHeader title="Security" />
+      <RouteTabs label="Security pages">
+        {tabs.map(([key, label]) => (
+          <NavLink key={key} end={key === 'map'} to={key === 'map' ? '/security' : '/security/' + key}>
+            {label}
+          </NavLink>
+        ))}
+      </RouteTabs>
+      {tabs.slice(0, 5).some(([key]) => key === path)
+        ? <SecurityConsole page={path} />
+        : <MonitorTabs activeTab={path} />}
+    </section>
+  )
 }
-function MonitorTabs({activeTab}:{activeTab:string}) {
+
+function MonitorTabs({ activeTab }: { activeTab: string }) {
   const statsFetcher = useCallback(() => getMonitorStats(), [])
   const { data: stats, error: statsError } = usePolling(statsFetcher, 5000)
 
-
   return (
-    <div className="space-y-4 security-page">
-      {statsError && <div role="alert">Statistics unavailable</div>}
+    <div className="router-stack security-page">
+      {statsError && <Alert type="error" message="Statistics unavailable" />}
       <Row gutter={[16, 12]}>
         <Col xs={12} sm={8}>
           <Card>

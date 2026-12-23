@@ -2,7 +2,29 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: Geist;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');
+}
+
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  background: var(--router-page);
+  color: var(--router-ink);
+  font: 400 var(--router-size-body)/1.5 var(--router-font);
+  font-variant-numeric: tabular-nums;
+}
+
+:where(a) { color: var(--router-accent); }
+:where(a:hover) { color: var(--router-accent-hover); }
+
+:where(a, button, input, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--router-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --router-feedback: 0s; }
 }

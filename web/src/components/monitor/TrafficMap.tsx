@@ -12,15 +12,15 @@ import { getAccessLog, getGeo, getMonitorHealth, getOutbound } from '../../api/c
 import type { AccessEntry } from '../../api/types'
 import { usePolling } from '../../hooks/usePolling'
 import { useSSE } from '../../hooks/useSSE'
-import FirewallVerdict from './FirewallVerdict'
+import FirewallVerdict, { ConnectionResult } from './FirewallVerdict'
 import './TrafficMap.css'
 
 const atlas = countries as unknown as Topology<{ countries: GeometryCollection }>
 const land = feature(atlas, atlas.objects.countries).features
-const names = new Intl.DisplayNames(['ko'], { type: 'region' })
+const names = new Intl.DisplayNames(['en'], { type: 'region' })
 function name(code: string) {
-  if (code === 'XX') return '사설 주소'
-  if (!/^[A-Z]{2}$/.test(code)) return '위치 미확인'
+  if (code === 'XX') return 'Private address'
+  if (!/^[A-Z]{2}$/.test(code)) return 'Unknown location'
   return names.of(code) ?? code
 }
 const locations = land.map((country, i) => ({
@@ -90,26 +90,28 @@ function World({
       viewBox="0 0 1000 500"
       className="tm-world"
       role="img"
-      aria-label="대한민국을 중심으로 한 국가별 수신 및 송신 흐름"
+      aria-label="Inbound and outbound traffic by country, centered on South Korea"
     >
       <defs>
         <radialGradient id="tm-sea">
-          <stop stopColor="#103553" />
-          <stop offset="1" stopColor="#071827" />
+          <stop stopColor="var(--router-map-horizon)" />
+          <stop offset="1" stopColor="var(--router-map-sea)" />
         </radialGradient>
         <filter id="tm-light" x="-100%" y="-100%" width="300%" height="300%">
           <feGaussianBlur stdDeviation="4" />
         </filter>
       </defs>
       <rect width="1000" height="500" fill="url(#tm-sea)" />
-      <path d={graticule} fill="none" stroke="#24445e" strokeWidth=".55" opacity=".72" />
+      <path d={graticule} fill="none" stroke="var(--router-map-grid)" strokeWidth=".55" opacity=".72" />
       {places.map((p) => (
         <path
           key={p.code}
           d={p.shape}
           className={p.code.length === 2 ? 'tm-country' : ''}
-          fill={selected === p.code ? '#477d9d' : counts.has(p.code) ? '#285777' : '#193950'}
-          stroke="#426079"
+          fill={selected === p.code
+            ? 'var(--router-map-selected)'
+            : counts.has(p.code) ? 'var(--router-map-activity)' : 'var(--router-map-land)'}
+          stroke="var(--router-map-line)"
           strokeWidth=".65"
           onClick={() => p.code.length === 2 && onSelect(p.code)}
         >
@@ -131,11 +133,11 @@ function World({
           const path = 'M' + start.join(',') + ' Q' + cx + ',' + cy + ' ' + end.join(',')
           const color = risk
             ? ['high', 'critical'].includes(risk)
-              ? '#ff665c'
-              : '#ffe568'
+              ? 'var(--router-map-critical)'
+              : 'var(--router-map-warning)'
             : incoming
-              ? '#39ead8'
-              : '#ffbd59'
+              ? 'var(--router-map-inbound)'
+              : 'var(--router-map-outbound)'
           const angle = (Math.atan2(dy, dx) * 180) / Math.PI
           const midpoint = [(start[0] + 2 * cx + end[0]) / 4, (start[1] + 2 * cy + end[1]) / 4]
           return (
@@ -164,18 +166,18 @@ function World({
               <circle cx={x} cy={y} r="8" filter="url(#tm-light)" fill={color} opacity=".75" />
               <circle cx={x} cy={y} r="3.3" fill={color}>
                 <title>
-                  {name(code)} {incoming ? value + '건' : amount(value)}
+                  {name(code)} {incoming ? value.toLocaleString('en-US') + (value === 1 ? ' event' : ' events') : amount(value)}
                 </title>
               </circle>
             </g>
           )
         })}
-        <circle cx="500" cy="250" r="21" stroke="#a0e3ff" fill="#39bfff" fillOpacity=".12" />
-        <circle cx="500" cy="250" r="11" fill="#f2fbff" />
-        <path d="M493 249L500 243L507 249H505V255H501V251H499V255H495V249Z" fill="#094365" />
-        <rect x="458" y="277" width="84" height="24" rx="6" fill="#061827" opacity=".94" />
-        <text x="500" y="294" fill="#e3f7ff" fontSize="14" fontWeight="600" textAnchor="middle">
-          대한민국
+        <circle cx="500" cy="250" r="21" stroke="var(--router-map-hub)" fill="var(--router-map-hub)" fillOpacity=".12" />
+        <circle cx="500" cy="250" r="11" fill="var(--router-surface)" />
+        <path d="M493 249L500 243L507 249H505V255H501V251H499V255H495V249Z" fill="var(--router-map-horizon)" />
+        <rect x="448" y="277" width="104" height="24" rx="6" fill="var(--router-map-sea)" opacity=".94" />
+        <text x="500" y="294" fill="var(--router-console-text)" fontSize="14" fontWeight="600" textAnchor="middle">
+          South Korea
         </text>
       </g>
     </svg>
@@ -206,7 +208,7 @@ export default function TrafficMap({ compact = false }: { compact?: boolean }) {
   }
   const [zoom, setZoom] = useState(false)
   const [preview, setPreview] = useState(false)
-  const [direction, setDirection] = useState('양방향')
+  const [direction, setDirection] = useState('Both')
   const [now, setNow] = useState(Date.now)
   const lastSample = useRef(0)
   const [flows, setFlows] = useState<Arrow[]>([])
@@ -274,41 +276,42 @@ export default function TrafficMap({ compact = false }: { compact?: boolean }) {
     return [...merged.values()].sort((a, b) => b.time - a.time)
   }, [preview, now, incoming, flows, clockOffset, summary])
   const shown: Arrow[] = arrows.filter(
-    (a) => direction === '양방향' || a.incoming === (direction === '수신')
+    (a) => direction === 'Both' || a.incoming === (direction === 'Inbound')
   )
   const running = health?.enabled && health.running && connected && !healthError
   const storage = health?.storage
   const warnings = [
-    gap ? '실시간 기록 일부 누락 · 저장 이력 확인' : '',
+    gap ? 'Live events missed · Check saved history' : '',
     healthError
-      ? '수집 상태 확인 실패'
+      ? 'Collector status unavailable'
       : health && !health.enabled
-        ? '모니터링 비활성'
+        ? 'Monitoring disabled'
         : health && !health.running
-          ? 'WAN 수집기 대기 중'
+          ? 'Waiting for the WAN collector'
           : '',
-    health?.deepInspect && !health.inspection ? '심층 검사 대기 중' : '',
-    health && !health.geoBuiltAt ? 'GeoIP DB 사용 불가' : '',
-    (storage && !storage.available) || reportError ? '저장소 사용 불가' : '',
-    storage?.dropped ? '저장 누락 ' + storage.dropped + '건' : '',
-    health?.streamDrops ? '스트림 누락 ' + health.streamDrops + '건' : '',
-    health?.traceOverruns ? '방화벽 추적 버퍼 초과 ' + health.traceOverruns + '회' : '',
+    health?.deepInspect && !health.inspection ? 'Waiting for deep inspection' : '',
+    health?.enabled && health.sshJournal === false ? 'Waiting for SSH authentication logs' : '',
+    health && !health.geoBuiltAt ? 'GeoIP database unavailable' : '',
+    (storage && !storage.available) || reportError ? 'Storage unavailable' : '',
+    storage?.dropped ? 'Unsaved events · ' + storage.dropped : '',
+    health?.streamDrops ? 'Missed live events · ' + health.streamDrops : '',
+    health?.traceOverruns ? 'Firewall trace buffer overruns · ' + health.traceOverruns : '',
     outError || out?.state === 'unavailable'
-      ? '송신량 수집 실패'
+      ? 'Outbound measurements unavailable'
       : out?.state === 'partial'
-        ? '일부 연결의 바이트 측정 불가'
+        ? 'Byte counts unavailable for some connections'
         : '',
   ].filter(Boolean)
   return (
     <section className="traffic-map">
       <div className="tm-head">
         <div>
-          <div className="tm-eyebrow">HOME ROUTER / KR</div>
-          <h2>실시간 트래픽</h2>
+          <div className="tm-eyebrow">Home Router / KR</div>
+          <h2>Live traffic</h2>
         </div>
         <div className="tm-tools">
-          <Segmented options={['양방향', '수신', '송신']} value={direction} onChange={setDirection} />
-          <Button onClick={() => setZoom((v) => !v)}>{zoom ? '세계 전체' : '동아시아 확대'}</Button>
+          <Segmented options={['Both', 'Inbound', 'Outbound']} value={direction} onChange={setDirection} />
+          <Button onClick={() => setZoom((v) => !v)}>{zoom ? 'World view' : 'Zoom to East Asia'}</Button>
           <Button
             type={preview ? 'primary' : 'default'}
             onClick={() => {
@@ -316,7 +319,7 @@ export default function TrafficMap({ compact = false }: { compact?: boolean }) {
               setChoice('')
             }}
           >
-            {preview ? '실시간 복귀' : '예시 재생'}
+            {preview ? 'Back to live' : 'Show demo'}
           </Button>
         </div>
       </div>
@@ -324,13 +327,13 @@ export default function TrafficMap({ compact = false }: { compact?: boolean }) {
       <div className="tm-stage">
         <div className="tm-top">
           <b className={preview ? 'demo' : running ? 'online' : ''}>
-            ● {preview ? '가상 데이터' : running ? 'LIVE' : '연결 대기'}
+            ● {preview ? 'Demo' : running ? 'LIVE' : 'Connecting'}
           </b>
           <span>
-            <em>→</em> 수신 · WAN 관측
+            <em>→</em> Inbound · WAN
           </span>
           <span>
-            <em>⇢</em> 송신 · LAN 발신
+            <em>⇢</em> Outbound · LAN
           </span>
         </div>
         <World
@@ -344,7 +347,7 @@ export default function TrafficMap({ compact = false }: { compact?: boolean }) {
           }
         />
         <div className="tm-feed">
-          {shown.length === 0 && <span>최근 9초간 표시할 활동이 없습니다.</span>}
+          {shown.length === 0 && <span>No activity in the last 9 seconds.</span>}
           {shown.slice(0, 8).map((a) => (
             <button
               key={a.code + a.incoming + (a.alertId || '')}
@@ -356,25 +359,25 @@ export default function TrafficMap({ compact = false }: { compact?: boolean }) {
                     : setChoice(a.code)
               }
             >
-              <b style={{ color: a.incoming ? '#39ead8' : '#ffbd59' }}>
+              <b style={{ color: a.incoming ? 'var(--router-map-inbound)' : 'var(--router-map-outbound)' }}>
                 {a.alertId ? '⚠ ' : ''}
                 {a.incoming ? name(a.code) + ' → KR' : 'KR → ' + name(a.code)}
               </b>
-              {a.incoming ? a.value + '건' : amount(a.value)}
+              {a.incoming ? a.value.toLocaleString('en-US') + (a.value === 1 ? ' event' : ' events') : amount(a.value)}
             </button>
           ))}
         </div>
       </div>
       <div className="tm-note">
-        국가 대표점 기준 · 최근 9초 · 송신량은 3초 간격 활성 연결 증분 · 국내 및 위치 미확인은 목록에만
-        표시
+        The map shows the last 9 seconds of activity by country. Outbound totals use changes in active
+        connections sampled every 3 seconds. Local and unknown locations appear only in the list.
         <a href="https://db-ip.com/" rel="noreferrer" target="_blank">
           IP Geolocation by DB-IP
         </a>
       </div>
       {!preview && (
         <div className="soc-filters">
-          {compact && <Link to="/security">전체 지도 →</Link>}
+          {compact && <Link to="/security">Full map →</Link>}
           {risks?.countries?.map((c) => (
             <Link
               className={'soc-level ' + (c.level >= 3 ? 'critical' : 'medium')}
@@ -386,7 +389,7 @@ export default function TrafficMap({ compact = false }: { compact?: boolean }) {
                 (risks.asOf - hours * 3600000)
               }
             >
-              {name(c.country)} · 경보 {c.total}
+              {name(c.country)} · Alerts {c.total}
             </Link>
           ))}
         </div>
@@ -395,15 +398,15 @@ export default function TrafficMap({ compact = false }: { compact?: boolean }) {
         <>
           <div className="tm-head">
             <h3>
-              WAN 관측 이력 ·{' '}
-              {report ? report.groups.reduce((n, g) => n + g.count, 0).toLocaleString() + '건' : '—'}
+              WAN observations ·{' '}
+              {report ? report.groups.reduce((n, g) => n + g.count, 0).toLocaleString('en-GB') : '—'}
             </h3>
             <div className="tm-tools">
               <Segmented
                 options={[
-                  { label: '1시간', value: 1 },
-                  { label: '24시간', value: 24 },
-                  { label: '7일', value: 168 },
+                  { label: '1 hour', value: 1 },
+                  { label: '24 hours', value: 24 },
+                  { label: '7 days', value: 168 },
                 ]}
                 value={hours}
                 onChange={(v) => {
@@ -413,11 +416,11 @@ export default function TrafficMap({ compact = false }: { compact?: boolean }) {
               />
               <Select
                 style={{ minWidth: 175 }}
-                placeholder="국가 선택"
+                placeholder="Select a country"
                 value={selected || undefined}
                 onChange={setChoice}
                 options={report?.groups.map((g) => ({
-                  label: name(g.code) + ' · ' + g.count + '건',
+                  label: name(g.code) + ' · ' + g.count,
                   value: g.code,
                 }))}
               />
@@ -425,47 +428,50 @@ export default function TrafficMap({ compact = false }: { compact?: boolean }) {
           </div>
           <div className="tm-note">
             {storage?.available === false
-              ? '보관 상태 확인 불가'
+              ? 'Storage status unavailable'
               : storage?.first
-                ? '보관 중인 첫 관측 ' + new Date(storage.first).toLocaleString()
-                : '보관 기록 없음'}
-            {health?.geoBuiltAt ? ' · GeoIP ' + new Date(health.geoBuiltAt).toLocaleDateString() : ''}
-            {to && ' · 조회 기준 ' + new Date(to).toLocaleTimeString()}
-            {storage?.first && report && storage.first > report.from ? ' · 일부 기간만 기록됨' : ''}
+                ? 'Earliest saved observation ' + new Date(storage.first).toLocaleString('en-GB')
+                : 'No saved observations'}
+            {health?.geoBuiltAt ? ' · GeoIP ' + new Date(health.geoBuiltAt).toLocaleDateString('en-GB') : ''}
+            {to && ' · As of ' + new Date(to).toLocaleTimeString('en-GB')}
+            {storage?.first && report && storage.first > report.from ? ' · Partial coverage' : ''}
             <div>
               {health?.enabled && health.running && health.verdictTracing === false
-                ? '현재 방화벽 판정을 수집할 수 없어 새 기록은 미확인으로 표시됩니다.'
-                : '허용은 방화벽을 통과했다는 뜻입니다. 서비스 접속 성공 여부는 별도로 확인해야 합니다.'}
+                ? 'Firewall verdicts are currently unavailable.'
+                : 'Allowed means the firewall let the traffic through.'}
+              {' '}A TCP connection alone does not confirm a login. A matching router log entry confirms SSH authentication.
+              Brief connections and gaps in monitoring can leave the result unconfirmed.
             </div>
           </div>
-          {detailError && <Alert type="error" message="상세 기록을 불러오지 못했습니다" />}
+          {detailError && <Alert type="error" message="Could not load observation details" />}
           {selected && (
             <div className="tm-details">
               <strong>{name(selected)}</strong>
-              <span>고유 IP {report?.groups.find((g) => g.code === selected)?.unique ?? 0}개</span>
+              <span>Unique IPs {report?.groups.find((g) => g.code === selected)?.unique ?? 0}</span>
               {details?.ports.slice(0, 8).map((p) => (
                 <Tag.CheckableTag
                   key={p.protocol + p.port}
                   checked={p.port === filter?.port && p.protocol === filter?.protocol}
                   onChange={(checked) => setFilter(checked && p.port ? p : null)}
                 >
-                  {p.protocol.toUpperCase()} {p.port || '—'} · {p.count}건
+                  {p.protocol.toUpperCase()} {p.port || '—'} · {p.count}
                 </Tag.CheckableTag>
               ))}
               {!detailLoading && !details?.events.length && !detailError && (
-                <span>해당 기간에 관측 기록이 없습니다.</span>
+                <span>No observations in this period.</span>
               )}
             </div>
           )}
           {details?.events.map((e) => (
             <div className="tm-event" key={e.eventId}>
-              <time>{new Date(e.timestamp).toLocaleString()}</time>
-              <span>{e.sourceIp}</span>
+              <time>{new Date(e.timestamp).toLocaleString('en-GB')}</time>
+              <span>{e.sourceIp}{e.sourcePort > 0 && `:${e.sourcePort}`}</span>
               <span>
                 {e.service ? e.service + ' · ' : ''}
                 {e.protocol.toUpperCase()} / {e.destPort || '—'}
               </span>
-              <FirewallVerdict entry={e} korean />
+              <FirewallVerdict entry={e} />
+              <ConnectionResult entry={e} />
             </div>
           ))}
         </>

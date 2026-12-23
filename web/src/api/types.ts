@@ -1,4 +1,6 @@
 export interface DashboardData {
+  openIncidents?: number
+  healthStale?: boolean
   wanIp: string
   activeLeases: number
   totalQueries: number
@@ -171,6 +173,8 @@ export interface AccessEntry {
   viaProxy?: string
   action: string
   verdictSource?: string
+  tcpConfirmedAt?: string
+  sshAuthenticatedAt?: string
   reason: string
 }
 

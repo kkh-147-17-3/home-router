@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { Alert, Segmented, Spin, Tag, App } from 'antd'
+import { Alert, Segmented, Spin, Tag } from 'antd'
 import { Link, useLocation } from 'react-router-dom'
 import { useSecurity, type Overview } from './feed'
 import { usePolling } from '../../hooks/usePolling'
@@ -33,53 +33,53 @@ function OverviewPage() {
   return (
     <>
       <div className="soc-heading">
-        <h2>보안 관제</h2>
+        <h2>Security overview</h2>
         <small>
-          {connected ? '● 실시간 연결' : '○ 재연결 대기'} · {date(summary.asOf)}
+          {connected ? '● Live' : '○ Reconnecting'} · {date(summary.asOf)}
         </small>
       </div>
       <div className="soc-counts">
         {Object.keys(levels).map((level) => (
-          <Link className="soc-panel" key={level} to={'/security/alerts?status=open&severity=' + level}>
+          <Link className="router-panel soc-panel" key={level} to={'/security/alerts?status=open&severity=' + level}>
             <Severity level={level} />
             <strong>{summary.counts.find((c) => c.severity === level)?.total || 0}</strong>
-            <small>미해결 경보</small>
+            <small>Open alerts</small>
           </Link>
         ))}
       </div>
       <div className="soc-split">
-        <div className="soc-panel soc-map">
+        <div className="router-panel soc-panel soc-map">
           <TrafficMap compact />
         </div>
-        <div className="soc-panel soc-latest">
+        <div className="router-panel soc-panel soc-latest">
           <div className="soc-heading">
-            <h3>최근 경보</h3>
-            <Link to="/security/alerts?status=all">전체 보기 →</Link>
+            <h3 className="router-heading">Recent alerts</h3>
+            <Link to="/security/alerts?status=all">View all →</Link>
           </div>
           <IncidentList items={summary.latest} />
         </div>
       </div>
       <div className="soc-split">
-        <div className="soc-panel">
+        <div className="router-panel soc-panel">
           <div className="soc-heading">
-            <h3>신규 경보 추이</h3>
+            <h3 className="router-heading">New alerts</h3>
             <Segmented
               value={range}
               options={[
-                { value: '24h', label: '24시간' },
-                { value: '7d', label: '7일' },
-                { value: '30d', label: '30일' },
+                { value: '24h', label: '24h' },
+                { value: '7d', label: '7d' },
+                { value: '30d', label: '30d' },
               ]}
               onChange={setRange}
             />
           </div>
           {chart.error ? (
-            <Alert type="warning" message="집계 조회 실패" />
+            <Alert type="warning" message="Could not load alert totals" />
           ) : (
             <div className="soc-bars">
               {points.map((p) => {
                 const label =
-                  date(p.from) + ' · ' + p.value + '건' + (p.partial ? ' · 일부 기간 미수집' : '')
+                  date(p.from) + ' · ' + p.value + (p.partial ? ' · Partial coverage' : '')
                 return (
                   <Link
                     key={p.from}
@@ -95,30 +95,30 @@ function OverviewPage() {
             </div>
           )}
           <small>
-            {report && date(points[0].from) + ' – ' + date(report.asOf)} · 빗금은 수집 공백 포함
+            {report && date(points[0].from) + ' – ' + date(report.asOf)} · Hatched bars include gaps in monitoring
           </small>
         </div>
-        <div className="soc-panel">
-          <h3>수집 상태</h3>
+        <div className="router-panel soc-panel">
+          <h3 className="router-heading">Collector status</h3>
           {Object.entries(health?.components || {}).map(([name, c]) => (
             <details key={name}>
               <summary>
                 {name}{' '}
-                <Tag color={!c.enabled ? 'default' : c.running ? 'green' : 'red'}>
-                  {!c.enabled ? '꺼짐' : c.running ? '정상' : '중단'}
+                <Tag color={!c.enabled ? 'default' : c.running ? 'success' : 'error'}>
+                  {!c.enabled ? 'Disabled' : c.running ? 'Healthy' : 'Stopped'}
                 </Tag>
               </summary>
               <small>
-                점검 {date(c.checked)} · 마지막 정상 {date(c.lastOK)} · 누락 {c.dropped}건
+                Checked {date(c.checked)} · Last healthy {date(c.lastOK)} · Dropped {c.dropped}
               </small>
             </details>
           ))}
           {health && (
             <small>
-              감사 대기 {health.pending}건 · 저장 누락 {health.dropped}건 · 분석 대기{' '}
-              {health.lag < 0 ? '확인 불가' : health.lag + '건'}
+              Pending audit events {health.pending} · Dropped {health.dropped} · Pending analysis{' '}
+              {health.lag < 0 ? 'Unknown' : health.lag}
               <br />
-              최근 기록 {date(health.lastWrite)}
+              Last write {date(health.lastWrite)}
             </small>
           )}
         </div>
@@ -127,13 +127,6 @@ function OverviewPage() {
   )
 }
 export default function SecurityConsole({ page }: { page: string }) {
-  return (
-    <App component={false}>
-      <ConsoleBody page={page} />
-    </App>
-  )
-}
-function ConsoleBody({ page }: { page: string }) {
   const id = useLocation().pathname.split('/')[3]
   const { health, error } = useSecurity()
   if (page === 'sessions') return <Sessions />
@@ -142,7 +135,7 @@ function ConsoleBody({ page }: { page: string }) {
     return (
       <Alert
         type="warning"
-        message={error ? '수집 상태를 확인하지 못했습니다.' : '보안 관제가 비활성화되어 있습니다.'}
+        message={error ? 'Could not check collector status.' : 'Security monitoring is disabled.'}
       />
     )
   return (
@@ -150,12 +143,12 @@ function ConsoleBody({ page }: { page: string }) {
       {(error || !health.available) && (
         <Alert
           type="error"
-          message="보안 기록 확인 필요"
+          message="Check security event storage"
           description={
-            '저장소 또는 연결 오류 · 마지막 기록 ' +
+            'Storage or connection error · Last write ' +
             date(health.lastWrite) +
-            ' · 누락 ' +
-            (health.dropped ?? '미확인')
+            ' · Dropped ' +
+            (health.dropped ?? 'Unknown')
           }
         />
       )}

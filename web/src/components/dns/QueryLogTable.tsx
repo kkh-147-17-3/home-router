@@ -29,7 +29,7 @@ export default function QueryLogTable() {
       dataIndex: 'timestamp',
       key: 'time',
       width: 180,
-      render: (v: string) => new Date(v).toLocaleTimeString(),
+      render: (v: string) => new Date(v).toLocaleTimeString('en-GB'),
     },
     {
       title: 'Client',
@@ -56,7 +56,7 @@ export default function QueryLogTable() {
   ]
 
   return (
-    <div>
+    <div className="router-panel">
       <Space className="mb-4" wrap>
         <Input.Search
           placeholder="Search domain"
@@ -65,7 +65,7 @@ export default function QueryLogTable() {
             setDomain(v)
             setCursors([])
           }}
-          style={{ width: 250 }}
+          style={{ width: 248, maxWidth: '100%' }}
         />
         <span>
           Blocked only:{' '}

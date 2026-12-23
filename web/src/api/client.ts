@@ -1,4 +1,5 @@
 import axios from 'axios'
+import type { HealthSummary, HealthSeries, HealthIncident, IncidentContext } from './health'
 import type {
   DashboardData,
   LeaseInfo,
@@ -57,7 +58,8 @@ api.interceptors.response.use(
 export const logout = () => api.post('/auth/logout', {})
 export const login = (password: string) => api.post('/auth/login', { password })
 
-export const checkAuth = () => api.get<{ authenticated: boolean }>('/auth/check').then((r) => r.data)
+export const checkAuth = () =>
+  api.get<{ authenticated: boolean; retryAfterSeconds?: number }>('/auth/check').then((r) => r.data)
 
 // Dashboard
 export const getDashboard = () => api.get<DashboardData>('/dashboard').then((r) => r.data)
@@ -132,6 +134,7 @@ export const getUptime = () => api.get<UptimeInfo>('/system/uptime').then((r) =>
 export const getSystemConfig = () => api.get<SystemConfig>('/system/config').then((r) => r.data)
 
 export const getSystemLogs = (params?: {
+  at?: number
   unit?: string
   lines?: string
   priority?: string
@@ -162,6 +165,7 @@ export type GeoReport = { from: number; to: number; groups: Region[] }
 export type MonitorHealth = {
   serverTime: number
   verdictTracing?: boolean
+  sshJournal?: boolean
   traceOverruns?: number
   enabled: boolean
   running: boolean
@@ -183,6 +187,13 @@ export const getGeo = (hours: number, country?: string, to?: number) =>
   api.get<GeoReport>('/monitor/geo', { params: { hours, country, to } }).then((r) => r.data)
 export const getMonitorHealth = () => api.get<MonitorHealth>('/monitor/health').then((r) => r.data)
 export const getOutbound = () => api.get<OutputSample>('/monitor/outbound').then((r) => r.data)
+
+export const getHealth = () => api.get<HealthSummary>('/health/summary').then(r => r.data)
+export const getIncidents = () => api.get<HealthIncident[]>('/health/incidents').then(r => r.data)
+export const getIncidentContext = (id: string) =>
+  api.get<IncidentContext>('/health/incidents/' + encodeURIComponent(id) + '/context').then(r => r.data)
+export const getHistory = (range: number, to: number | null) =>
+  api.get<HealthSeries>('/health/history', { params: { range, to: to ?? undefined } }).then(r => r.data)
 
 // Authenticated security endpoints share the activity and expiry interceptors.
 export const securityGet = <T>(path: string, params?: Record<string, string | number>) =>

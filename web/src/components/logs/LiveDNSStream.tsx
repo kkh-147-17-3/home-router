@@ -1,6 +1,6 @@
 import DNSResultTag from '../dns/DNSResultTag'
 import { useState, useRef, useEffect } from 'react'
-import { Table, Button, Space, Switch, Tag } from 'antd'
+import { Alert, Table, Button, Space, Switch, Tag } from 'antd'
 import { PauseOutlined, CaretRightOutlined, ClearOutlined } from '@ant-design/icons'
 import { useSSE } from '../../hooks/useSSE'
 import type { QueryEntry } from '../../api/types'
@@ -33,7 +33,7 @@ export default function LiveDNSStream() {
       dataIndex: 'timestamp',
       key: 'time',
       width: 100,
-      render: (v: string) => new Date(v).toLocaleTimeString(),
+      render: (v: string) => new Date(v).toLocaleTimeString('en-GB'),
     },
     { title: 'Client', dataIndex: 'clientIp', key: 'client', width: 130 },
     { title: 'Domain', dataIndex: 'domain', key: 'domain', className: 'break-all' },
@@ -47,7 +47,7 @@ export default function LiveDNSStream() {
   ]
 
   return (
-    <div ref={tableRef}>
+    <div className="router-panel" ref={tableRef}>
       <Space className="mb-4" wrap>
         <Button
           icon={enabled ? <PauseOutlined /> : <CaretRightOutlined />}
@@ -61,10 +61,10 @@ export default function LiveDNSStream() {
         <span>
           Blocked only: <Switch checked={blockedOnly} onChange={setBlockedOnly} size="small" />
         </span>
-        <Tag color={connected ? 'green' : 'red'}>{connected ? 'Connected' : 'Disconnected'}</Tag>
-        <span className="text-gray-500 text-sm">{entries.length} entries</span>
+        <Tag color={connected ? 'success' : 'error'}>{connected ? 'Connected' : 'Disconnected'}</Tag>
+        <span className="text-router-muted text-sm">{entries.length} entries</span>
       </Space>
-      {gap && <div role="alert">Stream gap · Check saved history</div>}
+      {gap && <Alert type="warning" className="mb-4" message="Stream gap · Check saved history" />}
       <Table
         dataSource={display}
         columns={columns}
@@ -72,7 +72,7 @@ export default function LiveDNSStream() {
         size="small"
         pagination={false}
         scroll={{ x: 700, y: 'calc(100vh - 300px)' }}
-        rowClassName={(r) => (r.blocked ? 'bg-red-50' : '')}
+        rowClassName={(r) => (r.blocked ? 'bg-router-danger-bg' : '')}
       />
     </div>
   )

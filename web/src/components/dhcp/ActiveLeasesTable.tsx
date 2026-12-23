@@ -16,19 +16,19 @@ export default function ActiveLeasesTable({ leases, onRefresh }: Props) {
       title: 'Expires',
       dataIndex: 'expiredAt',
       key: 'expiredAt',
-      render: (v: string) => new Date(v).toLocaleString(),
+      render: (v: string) => new Date(v).toLocaleString('en-GB'),
       sorter: (a: LeaseInfo, b: LeaseInfo) => new Date(a.expiredAt).getTime() - new Date(b.expiredAt).getTime(),
     },
     {
       title: 'Type',
       dataIndex: 'static',
       key: 'static',
-      render: (v: boolean) => v ? <Tag color="blue">Static</Tag> : <Tag color="green">Dynamic</Tag>,
+      render: (v: boolean) => v ? <Tag color="processing">Static</Tag> : <Tag color="success">Dynamic</Tag>,
     },
   ]
 
   return (
-    <div>
+    <div className="router-panel">
       <div className="mb-4">
         <Button icon={<ReloadOutlined />} onClick={onRefresh}>Refresh</Button>
       </div>

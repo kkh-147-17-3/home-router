@@ -23,10 +23,10 @@ export default function HourlyQueryChart({ hourly }: Props) {
   const peak = data.reduce((max, row) => row.queries > max.queries ? row : max)
 
   return (
-    <section className="dashboard-panel hourly-panel">
+    <section className="router-panel dashboard-panel hourly-panel">
       <header className="panel-header">
         <div>
-          <h2>DNS queries by hour</h2>
+          <h2 className="router-heading">DNS queries by hour</h2>
           <p>Buffered queries from the last 24 hours · Router time</p>
         </div>
         {peak.queries > 0 && (
@@ -41,8 +41,8 @@ export default function HourlyQueryChart({ hourly }: Props) {
             <AreaChart data={data} accessibilityLayer margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
               <defs>
                 <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#0a9b89" stopOpacity={0.24} />
-                  <stop offset="100%" stopColor="#0a9b89" stopOpacity={0.02} />
+                  <stop offset="0%" stopColor="var(--router-series)" stopOpacity={0.24} />
+                  <stop offset="100%" stopColor="var(--router-series)" stopOpacity={0.02} />
                 </linearGradient>
               </defs>
               <CartesianGrid vertical={false} stroke="var(--router-line)" strokeDasharray="4 4" />
@@ -51,14 +51,14 @@ export default function HourlyQueryChart({ hourly }: Props) {
                 tickFormatter={(n: number) => n.toLocaleString('en-US')} />
               <Tooltip
                 cursor={{ stroke: 'var(--router-muted)', strokeDasharray: '4 4' }}
-                contentStyle={{ border: '1px solid var(--router-line)', borderRadius: 8 }}
+                contentStyle={{ border: '1px solid var(--router-line)', borderRadius: 'var(--router-radius-control)' }}
                 formatter={(value) => [Number(value).toLocaleString('en-US'), 'Queries']}
                 isAnimationActive={false}
               />
-              <Area type="monotone" dataKey="queries" stroke="#008578" strokeWidth={2.5}
+              <Area type="monotone" dataKey="queries" stroke="var(--router-series)" strokeWidth={2.5}
                 fill={`url(#${fillId})`} fillOpacity={1} isAnimationActive={false}
                 activeDot={{ r: 5, strokeWidth: 2 }} />
-              <ReferenceDot x={peak.hour} y={peak.queries} r={5} fill="#008578" stroke="white" strokeWidth={2} />
+              <ReferenceDot x={peak.hour} y={peak.queries} r={5} fill="var(--router-series)" stroke="var(--router-surface)" strokeWidth={2} />
             </AreaChart>
           </ResponsiveContainer>
         )}

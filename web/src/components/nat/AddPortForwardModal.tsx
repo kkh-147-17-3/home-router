@@ -1,4 +1,4 @@
-import { Modal, Form, Input, InputNumber, Select, message } from 'antd'
+import { Modal, Form, Input, InputNumber, Select, App } from 'antd'
 import { addPortForward, portForwardError } from '../../api/client'
 
 interface Props {
@@ -8,6 +8,7 @@ interface Props {
 }
 
 export default function AddPortForwardModal({ open, onClose, onSuccess }: Props) {
+  const { message } = App.useApp()
   const [form] = Form.useForm()
 
   const handleOk = async () => {

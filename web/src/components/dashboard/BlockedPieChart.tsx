@@ -12,8 +12,8 @@ export default function BlockedPieChart({ total, blocked }: Props) {
   ]
 
   return (
-    <section className="dashboard-panel query-outcomes">
-      <h2>Query outcomes</h2>
+    <section className="router-panel dashboard-panel query-outcomes">
+      <h2 className="router-heading">Query outcomes</h2>
       <div className="outcome-ring">
         <svg aria-hidden="true" viewBox="0 0 160 160" fill="none" strokeWidth="14">
           <circle cx="80" cy="80" r="72" stroke={total ? 'var(--blocked)' : 'var(--router-line)'} />

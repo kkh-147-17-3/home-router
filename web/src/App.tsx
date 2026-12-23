@@ -7,12 +7,12 @@ import DashboardPage from './pages/DashboardPage'
 import DHCPPage from './pages/DHCPPage'
 import DNSPage from './pages/DNSPage'
 import PortForwardPage from './pages/PortForwardPage'
-import NetworkPage from './pages/NetworkPage'
-import SystemPage from './pages/SystemPage'
 import LogsPage from './pages/LogsPage'
 import DDNSPage from './pages/DDNSPage'
 import { lazy, Suspense } from 'react'
 const SecurityPage = lazy(() => import('./pages/SecurityPage'))
+const NetworkPage = lazy(() => import('./pages/NetworkPage'))
+const SystemPage = lazy(() => import('./pages/SystemPage'))
 
 export default function App() {
   const auth = useAuth()
@@ -27,8 +27,8 @@ export default function App() {
           <Route path="/dhcp" element={<DHCPPage />} />
           <Route path="/dns" element={<DNSPage />} />
           <Route path="/port-forward" element={<PortForwardPage />} />
-          <Route path="/network" element={<NetworkPage />} />
-          <Route path="/system" element={<SystemPage />} />
+          <Route path="/network/*" element={<Suspense fallback="Loading…"><NetworkPage /></Suspense>} />
+          <Route path="/system/*" element={<Suspense fallback="Loading…"><SystemPage /></Suspense>} />
           <Route path="/logs" element={<LogsPage />} />
           <Route path="/ddns" element={<DDNSPage />} />
           <Route

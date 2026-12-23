@@ -1,0 +1,106 @@
+/* Layout primitives keep the element's semantics (section, dl, link, etc.). */
+.router-page, .router-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--router-space-5);
+  min-width: 0;
+}
+
+.router-page {
+  max-width: var(--router-page-width);
+  margin-inline: auto;
+}
+
+.router-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--router-space-2) var(--router-space-4);
+}
+
+.router-page > *, .router-page .ant-tabs-content-holder {
+  min-width: 0;
+}
+
+.router-page .ant-tabs-tab { font-weight: 500; }
+.router-page .ant-tabs-tab-active .ant-tabs-tab-btn { text-shadow: none; }
+.router-page .ant-table-cell, .router-page .ant-descriptions-item-content {
+  overflow-wrap: anywhere;
+}
+
+.router-page .ant-tag {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.router-title {
+  margin: 0;
+  font-size: var(--router-size-title);
+  line-height: 40px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+}
+
+.router-panel {
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  padding: var(--router-space-6);
+  background: var(--router-surface);
+  border: 1px solid var(--router-line);
+  border-radius: var(--router-radius-panel);
+  box-shadow: 0 1px 2px rgb(33 31 43 / 3%);
+}
+
+.router-heading {
+  margin: 0;
+  font-size: var(--router-size-heading);
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.router-tabs {
+  display: flex;
+  gap: var(--router-space-6);
+  overflow-x: auto;
+  border-bottom: 1px solid var(--router-line);
+  scrollbar-width: thin;
+}
+
+.router-tabs > a {
+  flex-shrink: 0;
+  padding: var(--router-space-1) 0 var(--router-space-3);
+  color: var(--router-secondary);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--router-feedback);
+}
+
+.router-tabs > a:hover,
+.router-tabs > a[aria-current="page"] {
+  color: var(--router-accent);
+  box-shadow: inset 0 -2px currentColor;
+}
+
+.router-tabs > a:focus-visible { outline-offset: -2px; }
+
+@media (max-width: 991.98px) {
+  .router-panel { padding: var(--router-space-4); }
+  .router-tabs { gap: var(--router-space-4); }
+  .router-page .ant-card:not(.ant-card-small) > .ant-card-body {
+    padding: var(--router-space-4);
+  }
+  .router-page .ant-card > .ant-card-head {
+    padding-inline: var(--router-space-4);
+  }
+}
+
+@media (max-width: 576px) {
+  .router-title { font-size: var(--router-size-title-sm); line-height: 32px; }
+  .router-page .ant-card-head-title { white-space: normal; }
+  .router-page .ant-space-item { min-width: 0; max-width: 100%; }
+}

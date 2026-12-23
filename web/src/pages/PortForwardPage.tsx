@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
-import { Table, Button, Popconfirm, message, Space } from 'antd'
+import { Alert, App, Table, Button, Popconfirm, Space } from 'antd'
+import PageHeader from '../design-system/PageHeader'
 import { PlusOutlined, DeleteOutlined, ReloadOutlined } from '@ant-design/icons'
 import { usePolling } from '../hooks/usePolling'
 import { getPortForwards, removePortForward, portForwardError } from '../api/client'
@@ -7,8 +8,9 @@ import type { PortForward } from '../api/types'
 import AddPortForwardModal from '../components/nat/AddPortForwardModal'
 
 export default function PortForwardPage() {
+  const { message } = App.useApp()
   const fetcher = useCallback(() => getPortForwards(), [])
-  const { data, refresh } = usePolling(fetcher, 30000)
+  const { data, refresh, loading, error } = usePolling(fetcher, 30000)
   const [modalOpen, setModalOpen] = useState(false)
 
   const handleDelete = async (name: string) => {
@@ -42,14 +44,20 @@ export default function PortForwardPage() {
   ]
 
   return (
-    <div>
-      <Space className="mb-4">
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
-          Add Rule
-        </Button>
-        <Button icon={<ReloadOutlined />} onClick={refresh}>Refresh</Button>
-      </Space>
-      <Table dataSource={data || []} columns={columns} rowKey="name" size="small" pagination={false} scroll={{ x: 600 }} />
+    <div className="router-page">
+      <PageHeader title="Port forwarding">
+        <Space wrap>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
+            Add Rule
+          </Button>
+          <Button icon={<ReloadOutlined />} onClick={refresh}>Refresh</Button>
+        </Space>
+      </PageHeader>
+      {error && <Alert type="error" message="Port forwarding rules unavailable" />}
+      <div className="router-panel">
+        <Table loading={loading} dataSource={data || []} columns={columns} rowKey="name" size="small"
+          pagination={false} scroll={{ x: 600 }} />
+      </div>
       <AddPortForwardModal open={modalOpen} onClose={() => setModalOpen(false)} onSuccess={refresh} />
     </div>
   )

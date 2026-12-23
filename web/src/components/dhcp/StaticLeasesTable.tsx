@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Table, Button, Space, Popconfirm, message } from 'antd'
+import { Table, Button, Popconfirm, App } from 'antd'
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons'
 import type { LeaseInfo } from '../../api/types'
 import { removeStaticLease } from '../../api/client'
@@ -11,6 +11,7 @@ interface Props {
 }
 
 export default function StaticLeasesTable({ leases, onRefresh }: Props) {
+  const { message } = App.useApp()
   const [modalOpen, setModalOpen] = useState(false)
 
   const handleDelete = async (mac: string) => {
@@ -41,7 +42,7 @@ export default function StaticLeasesTable({ leases, onRefresh }: Props) {
   ]
 
   return (
-    <div>
+    <div className="router-panel">
       <div className="mb-4">
         <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
           Add Static Lease

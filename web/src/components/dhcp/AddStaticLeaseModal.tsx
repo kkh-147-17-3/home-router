@@ -1,4 +1,4 @@
-import { Modal, Form, Input, message } from 'antd'
+import { Modal, Form, Input, App } from 'antd'
 import { addStaticLease } from '../../api/client'
 
 interface Props {
@@ -8,6 +8,7 @@ interface Props {
 }
 
 export default function AddStaticLeaseModal({ open, onClose, onSuccess }: Props) {
+  const { message } = App.useApp()
   const [form] = Form.useForm()
 
   const handleOk = async () => {

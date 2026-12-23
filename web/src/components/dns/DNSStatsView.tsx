@@ -12,8 +12,8 @@ interface Props {
 
 export default function DNSStatsView({ stats, cacheStats, blockerStats }: Props) {
   return (
-    <div className="dashboard" lang="en">
-      <dl className="dashboard-stats dashboard-panel">
+    <div className="router-stack dashboard" lang="en">
+      <dl className="dashboard-stats router-panel dashboard-panel">
         <StatsCard title="DNS queries" value={stats.totalQueries} />
         <StatsCard title="Blocked" value={stats.blockedQueries} />
         <StatsCard title="Cache hit ratio" value={cacheStats ? `${cacheStats.hitRatio.toFixed(1)}%` : '—'} />

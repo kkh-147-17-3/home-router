@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react'
-import { Segmented, Table, Input, Space, Button, Tag } from 'antd'
+import { Alert, Segmented, Table, Input, Space, Button, Tag } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import { usePolling } from '../../hooks/usePolling'
 import { getAccessLog } from '../../api/client'
 import type { AccessEntry } from '../../api/types'
-import FirewallVerdict from './FirewallVerdict'
+import FirewallVerdict, { ConnectionResult } from './FirewallVerdict'
 
 function CountryFlag({ code }: { code?: string; country?: string }) {
   return code && <Tag>{code === 'XX' ? 'Private' : code === '??' ? 'Unknown' : code}</Tag>
@@ -37,7 +37,7 @@ export default function AccessLogTable() {
       key: 'time',
       width: 190,
       render: (v: string) => (
-        <span style={{ whiteSpace: 'nowrap' }}>{new Date(v).toLocaleString()}</span>
+        <span style={{ whiteSpace: 'nowrap' }}>{new Date(v).toLocaleString('en-GB')}</span>
       ),
     },
     {
@@ -47,10 +47,10 @@ export default function AccessLogTable() {
       render: (_: unknown, r: AccessEntry) => (
         <div>
           <Tag>{r.kind}</Tag>
-          <span>{r.sourceIp}</span>
+          <span>{r.sourceIp}{r.sourcePort > 0 && `:${r.sourcePort}`}</span>
           <CountryFlag code={r.countryCode} country={r.country} />
-          {r.org && <div className="text-xs text-gray-400">{r.org}</div>}
-          {r.viaProxy && <div className="text-xs text-blue-400">via {r.viaProxy}</div>}
+          {r.org && <div className="text-xs text-router-muted">{r.org}</div>}
+          {r.viaProxy && <div className="text-xs text-router-accent">via {r.viaProxy}</div>}
         </div>
       ),
     },
@@ -59,12 +59,12 @@ export default function AccessLogTable() {
       key: 'dest',
       render: (_: unknown, r: AccessEntry) => (
         <span>
-          {r.destIp && <span className="mr-1 text-gray-500">{r.destIp}</span>}
+          {r.destIp && <span className="mr-1 text-router-muted">{r.destIp}</span>}
           <span>
             {r.service && r.service + ' · '}
             {r.destPort}
           </span>
-          {r.portName && <span className="ml-1 text-gray-400">({r.portName})</span>}
+          {r.portName && <span className="ml-1 text-router-muted">({r.portName})</span>}
         </span>
       ),
     },
@@ -72,11 +72,11 @@ export default function AccessLogTable() {
       title: 'Request (Host / method)',
       key: 'request',
       render: (_: unknown, r: AccessEntry) => {
-        if (!r.host && !r.url) return <span className="text-gray-300">-</span>
+        if (!r.host && !r.url) return <span className="text-router-muted">-</span>
         return (
           <div>
             {r.host && <span className="font-medium">{r.host}</span>}
-            {r.url && <div className="text-xs text-gray-400 break-all">{r.url}</div>}
+            {r.url && <div className="text-xs text-router-muted break-all">{r.url}</div>}
           </div>
         )
       },
@@ -94,11 +94,17 @@ export default function AccessLogTable() {
       width: 108,
       render: (_: unknown, entry: AccessEntry) => <FirewallVerdict entry={entry} />,
     },
+    ...(kind === 'wan' ? [{
+      title: 'Connection',
+      key: 'connection',
+      width: 160,
+      render: (_: unknown, entry: AccessEntry) => <ConnectionResult entry={entry} />,
+    }] : []),
   ]
 
   return (
     <div>
-      {error && <div role="alert">History unavailable</div>}
+      {error && <Alert type="warning" className="mb-4" message="History unavailable" />}
       <Space wrap className="mb-4">
         <Segmented
           value={kind}
@@ -148,7 +154,7 @@ export default function AccessLogTable() {
       </Space>
       <Table
         key={cursors.length}
-        scroll={{ x: 900 }}
+        scroll={{ x: kind === 'wan' ? 1060 : 900 }}
         dataSource={data || []}
         columns={columns}
         rowKey="eventId"

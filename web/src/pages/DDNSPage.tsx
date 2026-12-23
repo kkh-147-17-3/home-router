@@ -1,13 +1,15 @@
 import { useCallback, useState } from 'react'
-import { Card, Form, Input, Select, Switch, Button, Space, Tag, Descriptions, message } from 'antd'
+import { Alert, App, Card, Form, Input, Select, Switch, Button, Space, Tag, Descriptions } from 'antd'
+import PageHeader from '../design-system/PageHeader'
 import { ReloadOutlined, CloudSyncOutlined } from '@ant-design/icons'
 import { usePolling } from '../hooks/usePolling'
 import { getDDNSStatus, updateDDNS, updateDDNSConfig } from '../api/client'
-import type { DDNSStatus, DDNSConfigRequest } from '../api/types'
+import type { DDNSConfigRequest } from '../api/types'
 
 export default function DDNSPage() {
+  const { message } = App.useApp()
   const fetcher = useCallback(() => getDDNSStatus(), [])
-  const { data: status, refresh } = usePolling(fetcher, 10000)
+  const { data: status, refresh, loading, error } = usePolling(fetcher, 10000)
   const [form] = Form.useForm()
   const [editing, setEditing] = useState(false)
   const [provider, setProvider] = useState('')
@@ -51,30 +53,21 @@ export default function DDNSPage() {
   }
 
   return (
-    <div className="space-y-4">
-      <Card
-        title={
-          <div className="flex flex-wrap items-center justify-between gap-2 py-3">
-            DDNS status
-            <Space wrap>
-              <Button
-                icon={<CloudSyncOutlined />}
-                onClick={handleManualUpdate}
-                disabled={!status?.enabled}
-              >
-                Manual Update
-              </Button>
-              <Button icon={<ReloadOutlined />} onClick={refresh}>
-                Refresh
-              </Button>
-            </Space>
-          </div>
-        }
-      >
+    <div className="router-page">
+      <PageHeader title="DDNS">
+        <Space wrap>
+          <Button icon={<CloudSyncOutlined />} onClick={handleManualUpdate} disabled={!status?.enabled}>
+            Manual Update
+          </Button>
+          <Button icon={<ReloadOutlined />} onClick={refresh}>Refresh</Button>
+        </Space>
+      </PageHeader>
+      {error && <Alert type="error" message="DDNS status unavailable" />}
+      <Card title="DDNS status" loading={loading}>
         {status && (
           <Descriptions column={1} bordered size="small">
             <Descriptions.Item label="Status">
-              <Tag color={status.enabled ? 'green' : 'default'}>
+              <Tag color={status.enabled ? 'success' : 'default'}>
                 {status.enabled ? 'Enabled' : 'Disabled'}
               </Tag>
             </Descriptions.Item>
@@ -83,19 +76,19 @@ export default function DDNSPage() {
             <Descriptions.Item label="Current IP">{status.lastIp || '-'}</Descriptions.Item>
             <Descriptions.Item label="Last Attempt">
               {status.lastUpdate && status.lastUpdate !== '0001-01-01T00:00:00Z'
-                ? new Date(status.lastUpdate).toLocaleString()
+                ? new Date(status.lastUpdate).toLocaleString('en-GB')
                 : '-'}
             </Descriptions.Item>
             <Descriptions.Item label="Last Success">
               {status.lastSuccessIp
-                ? status.lastSuccessIp + ' · ' + new Date(status.lastSuccess!).toLocaleString()
+                ? status.lastSuccessIp + ' · ' + new Date(status.lastSuccess!).toLocaleString('en-GB')
                 : '—'}
             </Descriptions.Item>
             <Descriptions.Item label="Last Error">
               {status.lastError ? (
-                <Tag color="red">{status.lastError}</Tag>
+                <Tag color="error">{status.lastError}</Tag>
               ) : (
-                <Tag color="green">None</Tag>
+                <Tag color="success">None</Tag>
               )}
             </Descriptions.Item>
           </Descriptions>
@@ -165,7 +158,7 @@ export default function DDNSPage() {
             </Space>
           </Form>
         ) : (
-          <p className="text-gray-500">Click Edit to configure DDNS settings.</p>
+          <p className="text-router-muted">Click Edit to configure DDNS settings.</p>
         )}
       </Card>
     </div>

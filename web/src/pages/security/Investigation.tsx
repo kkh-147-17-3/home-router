@@ -3,6 +3,7 @@ import { useSearchParams, Link } from 'react-router-dom'
 import { Alert, Button, Empty, Input, Select, Space, Spin, Tag, Timeline, App } from 'antd'
 import { isAxiosError } from 'axios'
 import { securityGet, securityPost } from '../../api/client'
+import { alertText } from '../../api/legacyAlerts'
 import { usePolling } from '../../hooks/usePolling'
 import { useSecurity, type Incident } from './feed'
 import { ruleNames } from './Settings'
@@ -42,34 +43,34 @@ type Detail = Incident & {
   params: Record<string, number | boolean>
 }
 const statuses: Record<string, string> = {
-  open: '미해결',
-  new: '신규',
-  investigating: '조사 중',
-  expected: '정상 활동',
-  resolved: '해결',
-  false_positive: '오탐',
+  open: 'Open',
+  new: 'New',
+  investigating: 'Investigating',
+  expected: 'Expected activity',
+  resolved: 'Resolved',
+  false_positive: 'False positive',
 }
 export const levels: Record<string, string> = {
-  critical: '긴급',
-  high: '높음',
-  medium: '주의',
-  low: '낮음',
+  critical: 'Critical',
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
 }
-export const date = (t: number) => (t ? new Date(t).toLocaleString('ko-KR') : '—')
+export const date = (t: number) => (t ? new Date(t).toLocaleString('en-GB') : '—')
 export function Severity({ level }: { level: string }) {
   return <span className={'soc-level ' + level}>{levels[level] || level}</span>
 }
 export function IncidentList({ items }: { items: Incident[] }) {
   return (
     <>
-      {!items.length && <Empty description="조건에 맞는 경보가 없습니다" />}
+      {!items.length && <Empty description="No matching alerts" />}
       {items.map((a) => (
         <Link className="soc-incident" key={a.id} to={'/security/alerts/' + a.id}>
           <Severity level={a.severity} />
           <div>
-            <strong>{a.reason}</strong>
+            <strong>{alertText(a.reason)}</strong>
             <small>
-              {a.target} · 근거 {a.evidenceCount}건 · {date(a.lastAt)}
+              {a.target} · Evidence {a.evidenceCount} · {date(a.lastAt)}
             </small>
           </div>
           <Tag>{statuses[a.status]}</Tag>
@@ -84,7 +85,7 @@ function EventLine({ e }: { e: EventRow }) {
     <div className="soc-event">
       <small>{date(e.observedAt)}</small>
       <b>{e.kind}</b>{' '}
-      {[e.peerIp, e.country, e.service, e.target, e.device, e.outcome].filter(Boolean).join(' · ')}
+      {[e.peerIp, e.country, e.service, e.target, e.device, e.outcome && alertText(e.outcome)].filter(Boolean).join(' · ')}
       {(e.before || e.after) && (
         <div>
           {e.before || '—'} → {e.after || '—'}
@@ -92,7 +93,7 @@ function EventLine({ e }: { e: EventRow }) {
       )}
       {e.apply && (
         <div>
-          적용 {e.apply} · 저장 {e.save} · 복구 {e.rollback}
+          Apply {e.apply} · Save {e.save} · Rollback {e.rollback}
         </div>
       )}
       {!!e.count && <span> · {e.count}</span>}
@@ -123,29 +124,29 @@ export function Journal({ events }: { events: boolean }) {
     delete next.cursor
     setParams(Object.fromEntries(Object.entries(next).filter(([, v]) => v !== '')))
   }
-  const select = (key: string, label: string, choices: Record<string, string>, def = '') => (
+  const select = (key: string, label: string, all: string, choices: Record<string, string>, def: string) => (
     <Select
       aria-label={label}
-      style={{ minWidth: 126 }}
+      style={{ minWidth: 136, maxWidth: '100%' }}
       value={input[key] ?? def}
       onChange={(v) => setInput({ ...input, [key]: v })}
       options={[
-        { value: 'all', label: label + ' 전체' },
+        { value: 'all', label: all },
         ...Object.entries(choices).map(([value, label]) => ({ value, label })),
       ]}
     />
   )
   return (
-    <div className="soc-panel">
+    <div className="router-panel soc-panel">
       <div className="soc-heading">
-        <h2>{events ? '통합 이벤트' : '보안 경보함'}</h2>
+        <h2>{events ? 'Events' : 'Security alerts'}</h2>
         <Button
           onClick={() => {
             void refresh()
             setSeen(tick)
           }}
         >
-          {seen !== tick ? '새 변경 확인' : '새로고침'}
+          {seen !== tick ? 'Show changes' : 'Refresh'}
         </Button>
       </div>
       <form
@@ -157,9 +158,9 @@ export function Journal({ events }: { events: boolean }) {
       >
         {!events && (
           <>
-            {select('status', '상태', statuses, 'open')}
-            {select('severity', '위험도', levels, 'all')}
-            {select('rule', '규칙', ruleNames, 'all')}
+            {select('status', 'Status', 'All statuses', statuses, 'open')}
+            {select('severity', 'Severity', 'All levels', levels, 'all')}
+            {select('rule', 'Rule', 'All rules', ruleNames, 'all')}
           </>
         )}
         {(events
@@ -173,13 +174,13 @@ export function Journal({ events }: { events: boolean }) {
             placeholder={
               (
                 {
-                  kind: '종류',
-                  ip: '출발지 IP',
-                  device: '기기 참조',
-                  service: '서비스',
-                  country: '국가 코드',
-                  result: '결과',
-                  eventId: '이벤트 ID',
+                  kind: 'Event type',
+                  ip: 'Source IP',
+                  device: 'Device reference',
+                  service: 'Service',
+                  country: 'Country code',
+                  result: 'Result',
+                  eventId: 'Event ID',
                 } as Record<string, string>
               )[k]
             }
@@ -193,14 +194,14 @@ export function Journal({ events }: { events: boolean }) {
           />
         ))}
         <Select
-          aria-label="기간"
+          aria-label="Time range"
           value={input.from ? 'custom' : 'all'}
           options={[
-            { value: 'all', label: '전체 기간' },
-            ...(input.from ? [{ value: 'custom', label: date(+input.from) + ' 이후' }] : []),
-            { value: '24', label: '최근 24시간' },
-            { value: '168', label: '최근 7일' },
-            { value: '720', label: '최근 30일' },
+            { value: 'all', label: 'All time' },
+            ...(input.from ? [{ value: 'custom', label: 'Since ' + date(+input.from) }] : []),
+            { value: '24', label: 'Last 24 hours' },
+            { value: '168', label: 'Last 7 days' },
+            { value: '720', label: 'Last 30 days' },
           ]}
           onChange={(v) => {
             if (v !== 'custom')
@@ -212,7 +213,7 @@ export function Journal({ events }: { events: boolean }) {
           }}
         />
         <Button type="primary" htmlType="submit">
-          검색
+          Search
         </Button>
         <Button
           onClick={() => {
@@ -220,24 +221,24 @@ export function Journal({ events }: { events: boolean }) {
             setParams({})
           }}
         >
-          초기화
+          Reset
         </Button>
       </form>
       {data?.partial && (
-        <Alert type="warning" message="원본 저장소에 연결할 수 없어 감사 기록만 표시합니다." />
+        <Alert type="warning" message="Event storage is unavailable. Only audit records are shown." />
       )}
-      {error && <Alert type="error" message="기록을 불러오지 못했습니다." />}
+      {error && <Alert type="error" message="Could not load records." />}
       {loading && <Spin />}
       {updated > 0 && (
         <small>
-          조회 {date(updated)} {params.get('to') && ' · 종료 ' + date(Number(params.get('to')))}{' '}
-          {events && data?.auditDays && ' · 감사 보관 ' + data.auditDays + '일'}
+          Updated {date(updated)} {params.get('to') && ' · Until ' + date(Number(params.get('to')))}{' '}
+          {events && data?.auditDays && ' · Audit retention ' + data.auditDays + ' days'}
         </small>
       )}
       {data &&
         (events ? (
           <>
-            {data.items.length === 0 && <Empty description="조건에 맞는 이벤트가 없습니다" />}
+            {data.items.length === 0 && <Empty description="No matching events" />}
             {(data.items as EventRow[]).map((e) => (
               <EventLine key={e.eventId} e={e} />
             ))}
@@ -246,10 +247,10 @@ export function Journal({ events }: { events: boolean }) {
           <IncidentList items={data.items as Incident[]} />
         ))}
       <Space>
-        {params.get('cursor') && <Button onClick={() => apply({})}>처음으로</Button>}
+        {params.get('cursor') && <Button onClick={() => apply({})}>First page</Button>}
         {data?.nextCursor && (
           <Button onClick={() => setParams({ ...Object.fromEntries(params), cursor: data.nextCursor })}>
-            다음 50건
+            Next 50
           </Button>
         )}
       </Space>
@@ -283,7 +284,7 @@ export function Investigation({ id }: { id: string }) {
       editing.current = undefined
       setNote('')
       setConflict(false)
-      message.success('처리 이력을 저장했습니다')
+      message.success('Alert history saved')
       await refresh()
       sync()
     } catch (e) {
@@ -291,18 +292,18 @@ export function Investigation({ id }: { id: string }) {
         editing.current = undefined
         setConflict(true)
         await refresh()
-      } else message.error('저장하지 못했습니다. 입력 내용을 확인하고 다시 시도하세요.')
+      } else message.error('Could not save changes. Check your entry and try again.')
     } finally {
       setSaving(false)
     }
   }
-  if (error && !d) return <Alert type="error" message="경보를 불러오지 못했습니다." />
+  if (error && !d) return <Alert type="error" message="Could not load the alert." />
   if (!d) return <Spin />
   const closed = !['new', 'investigating'].includes(d.status)
   return (
     <>
-      <Link to="/security/alerts">← 경보함</Link>
-      <div className="soc-panel">
+      <Link to="/security/alerts">← Alerts</Link>
+      <div className="router-panel soc-panel">
         <Space wrap>
           <Severity level={d.severity} />
           <Tag>{statuses[d.status]}</Tag>
@@ -310,22 +311,22 @@ export function Investigation({ id }: { id: string }) {
             {ruleNames[d.ruleId]} · v{d.ruleVersion}
           </span>
         </Space>
-        <h2>{d.reason}</h2>
+        <h2>{alertText(d.reason)}</h2>
         <p>
-          {d.target} · 탐지 {d.hits}회 · 보존 근거 {d.evidenceCount}건
+          {d.target} · Detections {d.hits} · Retained evidence {d.evidenceCount}
         </p>
         <small>
-          최초 {date(d.firstAt)} · 최근 {date(d.lastAt)}
+          First seen {date(d.firstAt)} · Last seen {date(d.lastAt)}
         </small>
         <small>
-          당시 기준 {d.params?.threshold ? ' · 임계값 ' + d.params.threshold : ''}
-          {d.params?.window ? ' · ' + d.params.window + '분' : ''}
-          {d.params?.seconds ? ' · ' + d.params.seconds + '초' : ''}
+          Rule at detection {d.params?.threshold ? ' · Threshold ' + d.params.threshold : ''}
+          {d.params?.window ? ' · ' + d.params.window + ' min' : ''}
+          {d.params?.seconds ? ' · ' + d.params.seconds + ' s' : ''}
         </small>
       </div>
       <div className="soc-split">
-        <div className="soc-panel">
-          <h3>근거 타임라인</h3>
+        <div className="router-panel soc-panel">
+          <h3 className="router-heading">Evidence timeline</h3>
           <Timeline
             items={d.evidence.map((v) => ({
               children: (
@@ -334,21 +335,21 @@ export function Investigation({ id }: { id: string }) {
                     {
                       (
                         {
-                          trigger: '직접 근거',
-                          evidence: '관련 기록',
-                          promotion: '위험도 상승',
-                          observation: '후속 관측',
-                          recovery: '자동 복구',
+                          trigger: 'Trigger',
+                          evidence: 'Related event',
+                          promotion: 'Escalation',
+                          observation: 'Follow-up',
+                          recovery: 'Automatic recovery',
                         } as Record<string, string>
                       )[v.role]
                     }
                   </Tag>
                   {v.availability === 'available' ? (
-                    <Link to={'/security/events?eventId=' + v.eventId}>원본 조회</Link>
+                    <Link to={'/security/events?eventId=' + v.eventId}>View original</Link>
                   ) : v.availability === 'expired' ? (
-                    '원본 만료'
+                    'Original expired'
                   ) : (
-                    '저장소 연결 실패'
+                    'Storage unavailable'
                   )}
                   <EventLine e={v.summary} />
                 </>
@@ -356,15 +357,15 @@ export function Investigation({ id }: { id: string }) {
             }))}
           />
           <Space>
-            {offset > 0 && <Button onClick={() => setOffset(offset - 50)}>이전</Button>}
+            {offset > 0 && <Button onClick={() => setOffset(offset - 50)}>Previous</Button>}
             {offset + 50 < d.evidenceCount && (
-              <Button onClick={() => setOffset(offset + 50)}>다음 근거</Button>
+              <Button onClick={() => setOffset(offset + 50)}>Next evidence</Button>
             )}
           </Space>
           {!!d.context?.length && (
             <>
-              <h3>같은 IP에서 제한된 로그인 요청</h3>
-              <small>실패 횟수에서 제외합니다. 같은 IP만으로 사용자를 확인할 수 없습니다.</small>
+              <h3 className="router-heading">Rate-limited login requests from this IP</h3>
+              <small>These requests do not count as failures. A shared IP address alone cannot identify a user.</small>
               {d.context.map(({ data }) => (
                 <EventLine key={data.eventId} e={data} />
               ))}
@@ -372,23 +373,23 @@ export function Investigation({ id }: { id: string }) {
           )}
           {!!d.related.length && (
             <>
-              <h3>같은 세션의 후속 기록</h3>
+              <h3 className="router-heading">Later events in this session</h3>
               {d.related.map(({ data }) => (
                 <EventLine key={data.eventId} e={data} />
               ))}
             </>
           )}
           {d.evidence.some((v) => v.summary.sessionRef) && (
-            <Link to="/security/sessions">현재 관리자 세션 확인</Link>
+            <Link to="/security/sessions">View active admin sessions</Link>
           )}
         </div>
-        <div className="soc-panel">
-          <h3>조사 및 처리</h3>
+        <div className="router-panel soc-panel">
+          <h3 className="router-heading">Investigation</h3>
           {conflict && (
             <Alert
               type="warning"
               showIcon
-              message="다른 변경이 먼저 저장됐습니다. 새 이력을 검토하세요."
+              message="Someone else saved changes first. Review the latest history."
             />
           )}
           <Input.TextArea
@@ -399,34 +400,34 @@ export function Investigation({ id }: { id: string }) {
               editing.current = e.target.value ? (editing.current ?? d.revision) : undefined
               setNote(e.target.value)
             }}
-            placeholder="조사 메모 또는 종결 사유를 입력하세요."
+            placeholder="Add an investigation note or a reason for closing the alert"
           />
           <div className="soc-filters">
             <Button disabled={saving || !note.trim()} onClick={() => submit()}>
-              메모 저장
+              Save note
             </Button>
             {d.status === 'new' && (
               <Button disabled={saving} type="primary" onClick={() => submit('investigating')}>
-                조사 시작
+                Investigate
               </Button>
             )}
             {!closed &&
               ['resolved', 'expected', 'false_positive'].map((st) => (
                 <Button key={st} disabled={!note.trim() || saving} onClick={() => submit(st)}>
-                  {statuses[st]} 처리
+                  {st === 'resolved' ? 'Resolve' : 'Mark as ' + statuses[st].toLowerCase()}
                 </Button>
               ))}
           </div>
-          <h3>처리 이력</h3>
+          <h3 className="router-heading">Alert history</h3>
           {d.history.map((h) => (
             <div className="soc-event" key={h.revision}>
               <b>
                 {statuses[h.status]} · {h.action}
               </b>
               <small>
-                {date(h.at)} · {h.actor ? '관리자 ' + h.actor.slice(0, 8) : '시스템'} · v{h.ruleVersion}
+                {date(h.at)} · {h.actor ? 'Admin ' + h.actor.slice(0, 8) : 'System'} · v{h.ruleVersion}
               </small>
-              <div>{h.note}</div>
+              <div>{h.actor ? h.note : alertText(h.note)}</div>
             </div>
           ))}
         </div>

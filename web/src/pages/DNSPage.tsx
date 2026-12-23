@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
-import { Tabs, Spin } from 'antd'
+import { Alert, Tabs, Spin } from 'antd'
+import PageHeader from '../design-system/PageHeader'
 import { usePolling } from '../hooks/usePolling'
 import { getDNSStats, getDNSCacheStats, getDNSBlockerStats, getWhitelist } from '../api/client'
 import QueryLogTable from '../components/dns/QueryLogTable'
@@ -22,54 +23,59 @@ export default function DNSPage() {
   const { data: whitelist, refresh: refreshWhitelist } = usePolling(fetchWhitelist, 30000)
   const [tab, setTab] = useState('querylog')
 
-  if (error) return <div role="alert">DNS disabled or unavailable</div>
-  if (loading) return <Spin className="flex justify-center mt-20" size="large" />
-
   return (
-    <div>
+    <div className="router-page">
+      <PageHeader title="DNS">
+        {blockerStats && blockerStats.sources > 0 && (
+          <span className="text-router-muted">
+            Last successful reload ·{' '}
+            {blockerStats.lastSuccess.startsWith('0001')
+              ? '—'
+              : new Date(blockerStats.lastSuccess).toLocaleString('en-GB')}
+          </span>
+        )}
+      </PageHeader>
       {blockerStats?.failed && (
-        <div role="alert">Blocklist update failed · Last successful list retained</div>
+        <Alert type="warning" message="Blocklist update failed · Last successful list retained" />
       )}
-      {blockerStats && blockerStats.sources > 0 && (
-        <div>
-          Last successful reload ·{' '}
-          {blockerStats.lastSuccess.startsWith('0001')
-            ? '—'
-            : new Date(blockerStats.lastSuccess).toLocaleString()}
-        </div>
+      {error ? (
+        <Alert type="error" message="DNS disabled or unavailable" />
+      ) : loading ? (
+        <Spin />
+      ) : (
+        <Tabs
+          destroyOnHidden
+          activeKey={tab}
+          onChange={setTab}
+          items={[
+            { key: 'querylog', label: 'Query Log', children: <QueryLogTable /> },
+            {
+              key: 'stats',
+              label: 'Statistics',
+              children: stats && (
+                <DNSStatsView stats={stats} cacheStats={cacheStats} blockerStats={blockerStats} />
+              ),
+            },
+            {
+              key: 'blocklist',
+              label: 'Blocklists',
+              children: (
+                <BlocklistView
+                  sources={whitelist?.sources || []}
+                  filters={blockerStats?.filters}
+                  onRefresh={refreshBlocker}
+                  error={blockerError}
+                />
+              ),
+            },
+            {
+              key: 'whitelist',
+              label: 'Whitelist',
+              children: <WhitelistTable entries={whitelist?.entries || []} onRefresh={refreshWhitelist} />,
+            },
+          ]}
+        />
       )}
-      <Tabs
-        destroyOnHidden
-        activeKey={tab}
-        onChange={setTab}
-        items={[
-          { key: 'querylog', label: 'Query Log', children: <QueryLogTable /> },
-          {
-            key: 'stats',
-            label: 'Statistics',
-            children: stats && (
-              <DNSStatsView stats={stats} cacheStats={cacheStats} blockerStats={blockerStats} />
-            ),
-          },
-          {
-            key: 'blocklist',
-            label: 'Blocklists',
-            children: (
-              <BlocklistView
-                sources={whitelist?.sources || []}
-                filters={blockerStats?.filters}
-                onRefresh={refreshBlocker}
-                error={blockerError}
-              />
-            ),
-          },
-          {
-            key: 'whitelist',
-            label: 'Whitelist',
-            children: <WhitelistTable entries={whitelist?.entries || []} onRefresh={refreshWhitelist} />,
-          },
-        ]}
-      />
     </div>
   )
 }

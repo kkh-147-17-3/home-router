@@ -10,9 +10,9 @@ export default function QueryRanking({ kind, data }: Props) {
   const max = data[0]?.count || 1
 
   return (
-    <section className="dashboard-panel query-ranking">
+    <section className="router-panel dashboard-panel query-ranking">
       <header className="panel-header">
-        <h2>{domains ? 'Top blocked domains' : 'Top clients'}</h2>
+        <h2 className="router-heading">{domains ? 'Top blocked domains' : 'Top clients'}</h2>
         <span>{domains ? 'Blocks' : 'Queries'}</span>
       </header>
       {data.length === 0 ? (
