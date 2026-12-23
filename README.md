@@ -48,6 +48,7 @@ NIC 2개(WAN/LAN)를 꽂은 평범한 리눅스 PC를 **가정용 공유기로 �
 | **DNS 서버** | 업스트림 포워딩 + 로컬 캐시 + 광고 차단 | TTL 기반 캐시(히트율 추적, 업스트림 실패 시 stale 폴백), blocklist(StevenBlack 등) + 화이트리스트, 쿼리 로그, 역방향 DNS | `dns/server.go`, `dns/cache.go`, `dns/blocker.go`, `dns/querylog.go` |
 | **DDNS** | WAN IP 변경 시 외부 DNS 레코드 자동 갱신 | Cloudflare / DuckDNS / 커스텀 웹훅 지원, 토큰 마스킹, 수동 강제 갱신 | `ddns/ddns.go` |
 | **트래픽 모니터링** | 인바운드 접속·호스트별 트래픽 추적 | nftables로 WAN 방화벽 판정 수집, conntrack 기반 트래픽 집계, **국가별 실시간 지도**와 로컬 GeoIP, SQLite 이력 | `monitor/verdict_linux.go`, `monitor/traffic.go`, `monitor/geoip.go` |
+| **[장애 추적](docs/health.md)** | Network와 System에서 회선·장치·서비스·시스템 장애 조회 | 링크 알림과 커널 로그, 구간별 응답 검사, 장애 시점의 지표와 복구 이력 | `internal/health`, `api/health.go` |
 | **인증** | 대시보드 접근 보호 | LAN 전용 HTTPS, bcrypt 필수, Secure·HttpOnly 쿠키, 30분 유휴 및 24시간 절대 만료 | `api/middleware.go` |
 | **실시간 스트리밍** | 로그/쿼리 실시간 전송 | SSE로 DNS 쿼리 / 접속 로그 / 시스템 로그 라이브 스트림 | `api/server.go` |
 
@@ -63,6 +64,7 @@ NIC 2개(WAN/LAN)를 꽂은 평범한 리눅스 PC를 **가정용 공유기로 �
 | DNS | `GET /api/dns/stats` · `/querylog` · `/cache/stats` · `/blocker/stats` · `POST /blocker/reload` · `/blocker/whitelist` (GET/POST/DELETE) |
 | NAT | `GET·POST·DELETE /api/nat/port-forwards` |
 | 네트워크 | `GET /api/network/wan` · `/lan` |
+| 장애 추적 | `GET /api/health/summary` · `/history` · `/incidents` · `/incidents/{id}/context` |
 | 시스템 | `GET /api/system/uptime` · `/config` · `/logs` |
 | DDNS | `GET /api/ddns/status` · `POST /update` · `POST /config` |
 | 모니터 | `GET /api/monitor/access-log` · `/stats` · `/traffic` · `/connections` · `/geo` · `/health` · `/outbound` |
@@ -101,6 +103,10 @@ WAN IP·활성 임대 수·DNS 질의 수·차단율을 통계 카드로 요약�
 ![포트포워딩](docs/screenshots/port-forward.png)
 ![네트워크](docs/screenshots/network.png)
 
+**Network → Incidents**에서 장애를 선택하면 단절과 복구 시각, 감지 당시의 경로 상태, 전후 지표, 서비스 로그를 확인할 수 있습니다. **System → Resources / Hardware / Runtime**에서 자원 사용량, 장치 오류와 수집기 상태를 점검하세요.
+
+기존 설정에 `health`가 없어도 수집과 응답 검사가 켜집니다. 기본적으로 5초마다 `1.1.1.1`과 `8.8.8.8`에 ICMP를 보내며 응답이 없으면 TCP 443으로 확인합니다. 별도 검사 트래픽을 끄려면 `health.active_probes`를 `false`로 지정하세요. [점검 주기와 보관 정책](docs/health.md)을 참고하세요.
+
 ### 보안 모니터링
 
 **Security → Overview**에서 미해결 경보와 수집 상태를 확인합니다. **Alerts**에서 경보의 근거를 검토하고 메모와 처리 사유를 남길 수 있습니다. [Phase 4 운영 및 검증 기록](docs/phase-4-operations.md)에 초기 규칙, 저장소, 점검과 복구 방법을 정리했습니다.
@@ -109,7 +115,7 @@ WAN IP·활성 임대 수·DNS 질의 수·차단율을 통계 카드로 요약�
 
 ![가상 트래픽으로 재생한 지도](docs/screenshots/traffic-map.png)
 
-국가를 선택하면 1시간·24시간·7일 동안의 WAN 관측 수와 고유 IP, 상위 포트, 최근 10건을 확인할 수 있습니다. WAN 관측 이력에는 방화벽이 내린 허용·차단·거부 판정이 표시됩니다. 판정 근거가 없는 기록은 미확인으로 남습니다. 포트 태그로 목록을 좁히거나 Access Log에서 이력을 더 조회할 수 있습니다. [수집 방식과 한계](docs/phase-3.md#wan-방화벽-판정)를 참고하세요.
+국가를 선택하면 1시간·24시간·7일 동안의 WAN 관측 수와 고유 IP, 상위 포트, 최근 10건을 확인할 수 있습니다. WAN 관측 이력과 Access Log는 방화벽 판정과 접속 결과를 구분합니다. TCP 연결이 확인되면 확인 시각을, 라우터의 OpenSSH 인증 성공까지 확인되면 인증 시각을 표시합니다. 포트 태그로 목록을 좁히거나 Access Log에서 이력을 더 조회할 수 있습니다. [수집 방식과 한계](docs/phase-3.md#wan-접속-결과)를 참고하세요.
 
 ### DDNS · 로그
 DDNS 상태/설정(Cloudflare·DuckDNS·커스텀), 시스템 로그 및 DNS 질의 **실시간 스트림(SSE)**.

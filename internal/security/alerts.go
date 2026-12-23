@@ -33,7 +33,7 @@ func (a *analysis) recover(key string, e Event) {
 	var id string
 	if a.scan(a.tx.QueryRow(`SELECT id FROM security_alerts WHERE group_key=? AND closed_ms IS NULL AND NOT EXISTS(SELECT 1 FROM alert_events WHERE alert_id=security_alerts.id AND role='recovery') ORDER BY last_ms DESC LIMIT 1`, key), &id) {
 		a.attach(id, "recovery", e)
-		a.track(id, "recovered", "", e.At, "", "정상 상태 복구", "", "")
+		a.track(id, "recovered", "", e.At, "", "Normal operation restored", "", "")
 	}
 }
 func (a *analysis) alert(c candidate) {

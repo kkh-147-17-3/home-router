@@ -51,13 +51,13 @@ func (w *Watcher) addLogRules() bool {
 	if err := exec.Command("iptables", "-I", "INPUT", "-i", w.wanIface,
 		"-m", "state", "--state", "NEW",
 		"-j", "LOG", "--log-prefix", logPrefix).Run(); err != nil {
-		log.Printf("[Monitor] INPUT LOG 룰 추가 실패: %v", err)
+		log.Printf("[Monitor] Could not add INPUT LOG rule: %v", err)
 		return false
 	}
 	if err := exec.Command("iptables", "-I", "FORWARD", "-i", w.wanIface,
 		"-m", "state", "--state", "NEW",
 		"-j", "LOG", "--log-prefix", logPrefix).Run(); err != nil {
-		log.Printf("[Monitor] FORWARD LOG 룰 추가 실패: %v", err)
+		log.Printf("[Monitor] Could not add FORWARD LOG rule: %v", err)
 		return false
 	}
 	return true
@@ -74,6 +74,13 @@ func (w *Watcher) removeLogRules() {
 
 func (w *Watcher) watchLogs(ctx context.Context) {
 	defer close(w.done)
+	sshCtx, stopSSH := context.WithCancel(ctx)
+	sshDone := make(chan struct{})
+	go func() {
+		defer close(sshDone)
+		w.watchSSH(sshCtx)
+	}()
+	defer func() { stopSSH(); <-sshDone }()
 	// Remove stale observation-only rules from an unclean shutdown or upgrade.
 	w.removeLogRules()
 	err := w.traceWAN(ctx)
@@ -181,12 +188,14 @@ func parseLine(line string) (AccessEntry, bool) {
 
 	return AccessEntry{
 		Timestamp: ts, SourcePort: port, Kind: "wan",
-		SourceIP: srcMatch[1],
-		DestIP:   destIP,
-		DestPort: destPort,
-		Protocol: strings.ToLower(protoMatch[1]),
-		Action:   action,
-		Reason:   reason,
+		localInput: strings.Contains(line, " OUT= "),
+		initialSYN: strings.Contains(line+" ", " SYN ") && !strings.Contains(line+" ", " ACK "),
+		SourceIP:   srcMatch[1],
+		DestIP:     destIP,
+		DestPort:   destPort,
+		Protocol:   strings.ToLower(protoMatch[1]),
+		Action:     action,
+		Reason:     reason,
 	}, true
 }
 

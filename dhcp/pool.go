@@ -2,6 +2,7 @@ package dhcp
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"home-router/internal/config"
@@ -37,6 +38,7 @@ type leaseFileData struct {
 }
 
 type Pool struct {
+	Observe      func(kind string, elapsed time.Duration)
 	OnLease      func(kind, mac, ip string)
 	offers       map[string]IPLease
 	reserved     map[string]string
@@ -71,13 +73,13 @@ func NewPool(rangeStart, rangeEnd net.IP, leaseFile string, staticLeases []confi
 	for _, s := range staticLeases {
 		ip := net.ParseIP(s.IP).To4()
 		if ip == nil {
-			log.Printf("[DHCP Pool] 고정 임대 IP 파싱 실패: %s (%s)", s.IP, s.Name)
+			log.Printf("[DHCP Pool] Invalid static lease IP: %s (%s)", s.IP, s.Name)
 			continue
 		}
 		p.StaticLeases[s.MacAddress] = ip
 		p.reserved[ip.String()] = s.MacAddress
 		p.names[s.MacAddress] = s.Name
-		log.Printf("[DHCP Pool] 고정 임대 등록: %s → %s (%s)", s.MacAddress, ip, s.Name)
+		log.Printf("[DHCP Pool] Static lease registered: %s → %s (%s)", s.MacAddress, ip, s.Name)
 	}
 
 	// 임대 파일에서 복원
@@ -97,7 +99,7 @@ func (p *Pool) handleRelease(mac string) {
 		return
 	}
 	ipStr := lease.Address.String()
-	log.Printf("[DHCP Pool] RELEASE 처리: MAC=%s, IP=%s → 임대 해제", mac, ipStr)
+	log.Printf("[DHCP Pool] RELEASE: MAC=%s, IP=%s → lease released", mac, ipStr)
 	delete(p.Leases, mac)
 	delete(p.IPToMAC, ipStr)
 	if p.OnLease != nil {
@@ -125,6 +127,9 @@ func (p *Pool) handleDecline(mac string, requested net.IP) {
 	delete(p.IPToMAC, ipStr)
 	p.DeclinedIPs[ipStr] = true
 	p.declinedAt[ipStr] = time.Now()
+	if p.Observe != nil {
+		p.Observe("declined", 0)
+	}
 	p.saveLeases()
 }
 
@@ -132,7 +137,7 @@ func (p *Pool) cleanExpiredLeases() {
 	now := time.Now()
 	for mac, lease := range p.Leases {
 		if lease.ExpiredAt.Before(now) {
-			log.Printf("[DHCP Pool] 만료 임대 정리: MAC=%s, IP=%s", mac, lease.Address)
+			log.Printf("[DHCP Pool] Removed expired lease: MAC=%s, IP=%s", mac, lease.Address)
 			delete(p.Leases, mac)
 			delete(p.IPToMAC, lease.Address.String())
 		}
@@ -241,10 +246,10 @@ func (p *Pool) loadLeases() {
 	data, err := os.ReadFile(p.leaseFile)
 	if err != nil {
 		if os.IsNotExist(err) {
-			log.Printf("[DHCP Pool] 임대 파일 없음, 빈 상태로 시작: %s", p.leaseFile)
+			log.Printf("[DHCP Pool] Starting empty. Lease file not found: %s", p.leaseFile)
 			return
 		}
-		log.Printf("[DHCP Pool] 임대 파일 읽기 실패: %v", err)
+		log.Printf("[DHCP Pool] Could not read leases: %v", err)
 		return
 	}
 
@@ -254,7 +259,7 @@ func (p *Pool) loadLeases() {
 		// 구 형식([]leaseRecord) 호환
 		var records []leaseRecord
 		if err2 := json.Unmarshal(data, &records); err2 != nil {
-			log.Printf("[DHCP Pool] 임대 파일 파싱 실패: %v", err)
+			log.Printf("[DHCP Pool] Could not parse leases: %v", err)
 			return
 		}
 		fileData.Leases = records
@@ -279,7 +284,7 @@ func (p *Pool) loadLeases() {
 				fileData.Leases[i] = leaseRecord{MAC: l.MAC, IP: l.IP, Hostname: l.Hostname, ExpiredAt: l.ExpiredAt}
 			}
 			fileData.DeclinedIPs = legacy.DeclinedIPs
-			log.Printf("[DHCP Pool] 구 형식(snake_case) 임대 파일 마이그레이션 완료")
+			log.Printf("[DHCP Pool] Migrated legacy snake_case lease file")
 		}
 	}
 
@@ -307,7 +312,7 @@ func (p *Pool) loadLeases() {
 		p.declinedAt[ipStr] = time.Now()
 	}
 
-	log.Printf("[DHCP Pool] 임대 복원 완료: %d개, 충돌 IP: %d개 (파일: %s)", restored, len(fileData.DeclinedIPs), p.leaseFile)
+	log.Printf("[DHCP Pool] Restored %d leases, %d conflicting IPs (file: %s)", restored, len(fileData.DeclinedIPs), p.leaseFile)
 }
 
 // saveLeases 는 현재 임대 정보를 JSON 파일에 저장합니다.
@@ -350,13 +355,19 @@ func (p *Pool) saveLeases() {
 
 	data, err := json.MarshalIndent(fileData, "", "  ")
 	if err != nil {
-		log.Printf("[DHCP Pool] 임대 파일 직렬화 실패: %v", err)
+		log.Printf("[DHCP Pool] Could not serialize leases: %v", err)
+		if p.Observe != nil {
+			p.Observe("save_failed", 0)
+		}
 		return
 	}
 
 	dir := filepath.Dir(p.leaseFile)
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		log.Printf("[DHCP Pool] 임대 디렉토리 생성 실패: %v", err)
+		log.Printf("[DHCP Pool] Could not create lease directory: %v", err)
+		if p.Observe != nil {
+			p.Observe("save_failed", 0)
+		}
 		return
 	}
 
@@ -376,6 +387,9 @@ func (p *Pool) saveLeases() {
 	}
 	if err != nil {
 		log.Printf("[DHCP] save failed: %v", err)
+		if p.Observe != nil {
+			p.Observe("save_failed", 0)
+		}
 	}
 }
 
@@ -385,12 +399,12 @@ func (p *Pool) newARPClient() *arp.Client {
 	}
 	iface, err := net.InterfaceByName(p.lanIface)
 	if err != nil {
-		log.Printf("[DHCP Pool] ARP 클라이언트 생성 실패 (인터페이스): %v", err)
+		log.Printf("[DHCP Pool] Could not initialize ARP client interface: %v", err)
 		return nil
 	}
 	client, err := arp.Dial(iface)
 	if err != nil {
-		log.Printf("[DHCP Pool] ARP 클라이언트 생성 실패: %v", err)
+		log.Printf("[DHCP Pool] Could not create ARP client: %v", err)
 		return nil
 	}
 	return client
@@ -406,8 +420,50 @@ func (p *Pool) isIPInUse(client *arp.Client, ip net.IP) bool {
 	if err != nil {
 		return false
 	}
-	log.Printf("[DHCP Pool] ARP 프로브: IP=%s 사용 중 (MAC=%s), 건너뜀", ip, hwAddr)
+	log.Printf("[DHCP Pool] ARP probe: skipping IP=%s in use by MAC=%s", ip, hwAddr)
+	if p.Observe != nil {
+		p.Observe("conflict", 0)
+	}
 	return true
+}
+
+// Capacity counts unique unavailable addresses in the dynamic range without
+// iterating over the subnet. Reservations outside that range do not count.
+func (p *Pool) Capacity() (int, int) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	start, end := p.RangeStart.To4(), p.RangeEnd.To4()
+	if start == nil || end == nil || bytes.Compare(start, end) > 0 {
+		return 0, 0
+	}
+	total := int(binary.BigEndian.Uint32(end)-binary.BigEndian.Uint32(start)) + 1
+	unavailable := map[string]bool{}
+	mark := func(addr string) {
+		ip := net.ParseIP(addr).To4()
+		if ip != nil && bytes.Compare(ip, start) >= 0 && bytes.Compare(ip, end) <= 0 {
+			unavailable[addr] = true
+		}
+	}
+	now := time.Now()
+	for ip := range p.reserved {
+		mark(ip)
+	}
+	for ip, at := range p.declinedAt {
+		if now.Sub(at) < 10*time.Minute {
+			mark(ip)
+		}
+	}
+	for _, l := range p.Leases {
+		if now.Before(l.ExpiredAt) {
+			mark(l.Address.String())
+		}
+	}
+	for _, o := range p.offers {
+		if now.Before(o.ExpiredAt) {
+			mark(o.Address.String())
+		}
+	}
+	return total - len(unavailable), total
 }
 
 // LeaseInfo 는 API 응답용 임대 정보 구조체

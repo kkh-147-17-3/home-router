@@ -30,9 +30,10 @@ func NewEvent() Event {
 }
 
 type item struct {
-	kind string
-	ts   int64
-	data []byte
+	kind     string
+	ts       int64
+	data     []byte
+	updateID string
 }
 type Store struct {
 	db         *sql.DB
@@ -105,6 +106,18 @@ func (s *Store) trim() error {
 	}
 }
 func (s *Store) Append(kind string, t time.Time, v any) {
+	s.enqueue(item{kind: kind, ts: t.UnixMilli()}, v)
+}
+
+// UpdateWAN keeps the original row and cursor. Never recreate a trimmed or
+// dropped observation. The shared queue orders updates after their insert.
+func (s *Store) UpdateWAN(id string, v any) {
+	if id != "" {
+		s.enqueue(item{kind: "wan", updateID: id}, v)
+	}
+}
+
+func (s *Store) enqueue(it item, v any) {
 	if s == nil {
 		return
 	}
@@ -118,8 +131,9 @@ func (s *Store) Append(kind string, t time.Time, v any) {
 	if s.closed {
 		return
 	}
+	it.data = b
 	select {
-	case s.queue <- item{kind, t.UnixMilli(), b}:
+	case s.queue <- it:
 	default:
 		s.dropped.Add(1)
 	}
@@ -152,7 +166,11 @@ func (s *Store) batch(first item) {
 	tx, err := s.db.Begin()
 	if err == nil {
 		for _, it := range rows {
-			_, err = tx.Exec("INSERT INTO events(kind,ts,data) VALUES(?,?,?)", it.kind, it.ts, string(it.data))
+			if it.updateID != "" {
+				_, err = tx.Exec("UPDATE events SET data=? WHERE json_extract(data,'$.eventId')=? AND kind='wan'", string(it.data), it.updateID)
+			} else {
+				_, err = tx.Exec("INSERT INTO events(kind,ts,data) VALUES(?,?,?)", it.kind, it.ts, string(it.data))
+			}
 			if err != nil {
 				break
 			}
@@ -270,6 +288,15 @@ func (s *Store) Groups(f Filter) ([]Group, error) {
 	}
 	return result, rows.Err()
 }
+
+// WriterHealth avoids a second full history query during host sampling.
+func (s *Store) WriterHealth() (bool, uint64) {
+	if s == nil {
+		return false, 0
+	}
+	return !s.failed.Load(), s.dropped.Load()
+}
+
 func (s *Store) Status() map[string]any {
 	if s == nil {
 		return map[string]any{"available": false}

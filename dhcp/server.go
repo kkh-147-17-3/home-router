@@ -7,10 +7,12 @@ import (
 	"home-router/internal/config"
 	"log"
 	"net"
+	"time"
 )
 
 func RunServer(ctx context.Context, iface string, pool *Pool, cfg *config.Config, ready func() bool) error {
 	handler := func(conn net.PacketConn, peer net.Addr, m *dhcpv4.DHCPv4) {
+		start := time.Now()
 		if !ready() {
 			return
 		}
@@ -20,14 +22,19 @@ func RunServer(ctx context.Context, iface string, pool *Pool, cfg *config.Config
 			return
 		}
 		if id := m.ServerIdentifier(); id != nil && !id.Equal(net.ParseIP(cfg.Dhcp.Server.Gateway)) {
+			// A selecting client broadcasts its chosen server ID. This is a
+			// hint about another server, not proof that it is unauthorized.
+			if pool.Observe != nil && msgType == dhcpv4.MessageTypeRequest && !id.IsUnspecified() {
+				pool.Observe("other_server", 0)
+			}
 			return
 		}
 		hostname := m.HostName()
 		logHostname := hostname
 		if logHostname == "" {
-			logHostname = "(알 수 없음)"
+			logHostname = "(unknown)"
 		}
-		log.Printf("[DHCP Server] 수신: MAC=%s, 호스트=%s, 타입=%s", macAddress, logHostname, msgType)
+		log.Printf("[DHCP Server] Received: MAC=%s, host=%s, type=%s", macAddress, logHostname, msgType)
 
 		var replyType dhcpv4.MessageType
 		switch msgType {
@@ -42,7 +49,7 @@ func RunServer(ctx context.Context, iface string, pool *Pool, cfg *config.Config
 			pool.handleRelease(macAddress.String())
 			return
 		default:
-			log.Printf("[DHCP Server] 무시하는 메시지 타입: %s", msgType)
+			log.Printf("[DHCP Server] Ignoring message type: %s", msgType)
 			return
 		}
 
@@ -59,12 +66,15 @@ func RunServer(ctx context.Context, iface string, pool *Pool, cfg *config.Config
 		}
 		ip := pool.assign(macAddress.String(), clientHostname, cfg, msgType == dhcpv4.MessageTypeDiscover, requested)
 		if ip == nil {
+			if pool.Observe != nil && msgType == dhcpv4.MessageTypeRequest {
+				pool.Observe("unassigned", 0)
+			}
 			return
 		}
 
 		_, ipNet, err := net.ParseCIDR(cfg.Network.Lan.Subnet)
 		if err != nil {
-			log.Printf("CIDR 파싱 실패: %v", err)
+			log.Printf("Could not parse CIDR: %v", err)
 			return
 		}
 
@@ -83,7 +93,7 @@ func RunServer(ctx context.Context, iface string, pool *Pool, cfg *config.Config
 			dhcpv4.WithRouter(gatewayIP),
 		)
 		if err != nil {
-			log.Printf("reply 생성 실패: %v", err)
+			log.Printf("Could not create reply: %v", err)
 			return
 		}
 		// 브로드캐스트로 응답 전송 (유니캐스트 시 커널 ARP 테이블 오염 방지)
@@ -93,16 +103,29 @@ func RunServer(ctx context.Context, iface string, pool *Pool, cfg *config.Config
 			if pool.OnLease != nil && msgType == dhcpv4.MessageTypeRequest {
 				pool.OnLease("send_failed", macAddress.String(), ip.String())
 			}
-			log.Printf("전송 실패: %v", err)
+			log.Printf("Could not send reply: %v", err)
+			if pool.Observe != nil {
+				pool.Observe("send_failed", time.Since(start))
+			}
 			return
 		}
-		log.Printf("[DHCP Server] 응답 전송 완료: MAC=%s → IP=%s (타입: %s)", macAddress, ip, reply.MessageType())
+		if pool.Observe != nil {
+			kind := "ack"
+			if replyType == dhcpv4.MessageTypeOffer {
+				kind = "offer"
+			}
+			pool.Observe(kind, time.Since(start))
+		}
+		log.Printf("[DHCP Server] Reply sent: MAC=%s → IP=%s (type: %s)", macAddress, ip, reply.MessageType())
 	}
 
 	var serverError error
 	server, serverError := server4.NewServer(iface, nil, handler)
 	if serverError != nil {
 		return serverError
+	}
+	if pool.Observe != nil {
+		pool.Observe("listening", 0)
 	}
 	defer func(server *server4.Server) {
 		err := server.Close()

@@ -60,7 +60,7 @@ func (a *analysis) observe(row history.Record) {
  AND NOT EXISTS(SELECT 1 FROM alert_events b WHERE b.alert_id=a.id AND b.role='observation')
  ORDER BY x.observed_ms DESC LIMIT 1`, e.Target, e.Service, e.Outcome+"/%", e.At), &id) {
 		a.attach(id, "observation", e)
-		a.track(id, "observation", "", e.At, "", "첫 WAN 관측 · 접속 결과 미확인", "", "")
+		a.track(id, "observation", "", e.At, "", "First WAN observation · Connection unconfirmed", "", "")
 	}
 	r := a.rules["wan_concentration"]
 	ip := net.ParseIP(e.Peer)
@@ -83,7 +83,7 @@ func (a *analysis) observe(row history.Record) {
 		for _, v := range seen {
 			proof = append(proof, v)
 		}
-		a.alert(candidate{r, "high", "wan:" + e.Peer, e.Peer, fmt.Sprintf("%d분 동안 서로 다른 서비스 %d개 관측", r.Window, len(seen)), e, proof, false})
+		a.alert(candidate{r, "high", "wan:" + e.Peer, e.Peer, fmt.Sprintf("In %d min, %d distinct services were observed", r.Window, len(seen)), e, proof, false})
 	}
 	a.put(k, e.At+span, seen)
 	a.wanChanged = true
@@ -157,13 +157,13 @@ func (a *analysis) sample(e Event, id string, total, failed int64) {
 			return
 		}
 		severity = "medium"
-		reason = fmt.Sprintf("15분 DNS SERVFAIL %.1f%% · 평소 %.1f%%", value, median)
+		reason = fmt.Sprintf("DNS SERVFAIL over 15 min %.1f%% · Baseline %.1f%%", value, median)
 	} else {
 		if value < 3*median || value < float64(r.Threshold)*1048576 {
 			return
 		}
 		severity = "high"
-		reason = fmt.Sprintf("15분 추정 송신 %.1f MiB · 평소 %.1f MiB", value/1048576, median/1048576)
+		reason = fmt.Sprintf("Estimated outbound traffic over 15 min %.1f MiB · Baseline %.1f MiB", value/1048576, median/1048576)
 	}
 	summary := Event{ID: uid(), Kind: "analysis." + id, Source: "audit", Device: e.Device, Target: e.Device, At: slot, Outcome: reason}
 	if _, err = insertEvent(a.tx, summary); err != nil {

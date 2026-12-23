@@ -72,3 +72,85 @@ func TestPortInUse(t *testing.T) {
 		t.Fatal("unavailable server reported ready")
 	}
 }
+
+func TestCacheableQueryRules(t *testing.T) {
+	plain := new(dns.Msg).SetQuestion("example.com.", dns.TypeA)
+	if !isCacheableQuery(plain) {
+		t.Fatal("expected plain query to be cacheable")
+	}
+
+	plainEDNS := new(dns.Msg).SetQuestion("example.com.", dns.TypeA)
+	plainEDNS.SetEdns0(1232, false)
+	if !isCacheableQuery(plainEDNS) {
+		t.Fatal("expected plain EDNS0 (DO=0, no options) query to be cacheable")
+	}
+
+	doEDNS := new(dns.Msg).SetQuestion("example.com.", dns.TypeA)
+	doEDNS.SetEdns0(1232, true)
+	if isCacheableQuery(doEDNS) {
+		t.Fatal("expected DO=1 query not to be cacheable")
+	}
+
+	optEDNS := new(dns.Msg).SetQuestion("example.com.", dns.TypeA)
+	optEDNS.SetEdns0(1232, false)
+	optEDNS.IsEdns0().Option = append(optEDNS.IsEdns0().Option, &dns.EDNS0_SUBNET{
+		Code:          dns.EDNS0SUBNET,
+		Family:        1,
+		SourceNetmask: 24,
+		Address:       net.IPv4(192, 0, 2, 0),
+	})
+	if isCacheableQuery(optEDNS) {
+		t.Fatal("expected EDNS0 query with options not to be cacheable")
+	}
+
+	cdQuery := new(dns.Msg).SetQuestion("example.com.", dns.TypeA)
+	cdQuery.CheckingDisabled = true
+	if isCacheableQuery(cdQuery) {
+		t.Fatal("expected CD=1 query not to be cacheable")
+	}
+}
+
+func TestCacheStripsOPTAndAdaptsUDPSize(t *testing.T) {
+	c := NewCache(10)
+	up := &dns.Msg{
+		MsgHdr: dns.MsgHdr{Response: true, Rcode: dns.RcodeSuccess},
+	}
+	up.SetQuestion("big.example.", dns.TypeA)
+	for i := byte(1); i <= 35; i++ {
+		up.Answer = append(up.Answer, &dns.A{
+			Hdr: dns.RR_Header{Name: "big.example.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.IPv4(192, 0, 2, i),
+		})
+	}
+	up.SetEdns0(1232, false)
+	c.Put("big.example.", dns.TypeA, up)
+
+	cached := c.Get("big.example.", dns.TypeA)
+	if cached == nil || cached.IsEdns0() != nil {
+		t.Fatal("expected cached entry without stored OPT record")
+	}
+
+	logs := NewQueryLog(5)
+	s := NewServer("", nil, NewBlocker(nil, nil), c, logs)
+
+	// Non-EDNS0 UDP client should receive TC=1 without OPT when response > 512 bytes.
+	wSmall := new(filterWriter)
+	s.handleQuery(wSmall, new(dns.Msg).SetQuestion("big.example.", dns.TypeA))
+	if !wSmall.msg.Truncated || wSmall.msg.IsEdns0() != nil || len(wSmall.msg.Answer) != 0 {
+		t.Fatalf("expected truncated non-EDNS0 response, got truncated=%v opt=%v answers=%d",
+			wSmall.msg.Truncated, wSmall.msg.IsEdns0(), len(wSmall.msg.Answer))
+	}
+
+	// Plain EDNS0 UDP client (1232B) should receive the full cached answer + OPT.
+	wEDNS := new(filterWriter)
+	qEDNS := new(dns.Msg).SetQuestion("big.example.", dns.TypeA)
+	qEDNS.SetEdns0(1232, false)
+	s.handleQuery(wEDNS, qEDNS)
+	if wEDNS.msg.Truncated || wEDNS.msg.IsEdns0() == nil || len(wEDNS.msg.Answer) != 35 {
+		t.Fatalf("expected full EDNS0 cached response, got truncated=%v opt=%v answers=%d",
+			wEDNS.msg.Truncated, wEDNS.msg.IsEdns0(), len(wEDNS.msg.Answer))
+	}
+	if !logs.Recent(1)[0].Cached {
+		t.Fatal("expected EDNS0 query to hit cache")
+	}
+}

@@ -10,6 +10,8 @@ type dashboardResponse struct {
 	BlockRate      float64 `json:"blockRate"`
 	CacheHitRatio  float64 `json:"cacheHitRatio"`
 	DNSEnabled     bool    `json:"dnsEnabled"`
+	OpenIncidents  int     `json:"openIncidents,omitempty"`
+	HealthStale    bool    `json:"healthStale,omitempty"`
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
@@ -20,6 +22,11 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	resp := dashboardResponse{
 		WANIP:      wanIP,
 		DNSEnabled: s.dnsServer.Ready(),
+	}
+	if s.health != nil {
+		v := s.health.Snapshot()
+		resp.OpenIncidents = v.Open
+		resp.HealthStale = v.At > 0 && v.Now-v.At > 16000
 	}
 
 	if s.pool != nil {

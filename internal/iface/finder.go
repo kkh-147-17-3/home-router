@@ -20,7 +20,7 @@ func FindInterfaceByMac(mac string) (netlink.Link, error) {
 		}
 	}
 
-	return nil, fmt.Errorf("인터페이스를 찾을 수 없음: %s", mac)
+	return nil, fmt.Errorf("Interface not found: %s", mac)
 }
 
 func WaitForInterface(mac string, ctx context.Context) (netlink.Link, error) {
@@ -29,7 +29,7 @@ func WaitForInterface(mac string, ctx context.Context) (netlink.Link, error) {
 		if err == nil {
 			return link, nil
 		}
-		log.Printf("[Interface] MAC %s 인터페이스 대기 중...", mac)
+		log.Printf("[Interface] Waiting for interface with MAC %s...", mac)
 		select {
 		case <-time.After(3 * time.Second):
 		case <-ctx.Done():

@@ -19,6 +19,7 @@ import (
 )
 
 type Config struct {
+	Health   Health   `yaml:"health"`
 	Security Security `yaml:"security"`
 	Network  struct {
 		Wan struct {
@@ -111,6 +112,7 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	var c Config
+	c.Health = DefaultHealth()
 	c.Security = DefaultSecurity()
 	c.Dns.AdFilters = []string{"kakao", "naver"}
 	decoder := yaml.NewDecoder(bytes.NewReader(b))
@@ -137,6 +139,8 @@ func Load(path string) (*Config, error) {
 }
 func (c *Config) Clone() *Config {
 	d := *c
+	d.Health.Targets = append([]string(nil), c.Health.Targets...)
+	d.Health.HTTPChecks = append([]HTTPCheck(nil), c.Health.HTTPChecks...)
 	d.Security.Detection = maps.Clone(c.Security.Detection)
 	d.PortForwarding = append([]PortForwardEntry(nil), c.PortForwarding...)
 	d.Dhcp.StaticLeases = append([]StaticLeaseEntry(nil), c.Dhcp.StaticLeases...)
@@ -243,6 +247,9 @@ func (c *Config) Validate() error {
 		return bad("distinct database, lease and configuration paths")
 	}
 	if err := c.Security.validate(dbPath, leasePath, c.configPath, c.Web.CertFile, c.Web.KeyFile, c.Monitor.GeoIP); err != nil {
+		return err
+	}
+	if err := c.Health.validate(dbPath, leasePath, c.configPath, c.Security.Database, c.Web.CertFile, c.Web.KeyFile, c.Monitor.GeoIP); err != nil {
 		return err
 	}
 	if c.Monitor.RetentionDays == 0 {

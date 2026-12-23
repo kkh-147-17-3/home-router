@@ -24,7 +24,7 @@ check: build
 	./home-router -check -config config.example.yml
 
 check-security: check
-	go test -race -count=1 ./internal/security ./internal/history ./api ./monitor ./dns ./dhcp ./ddns
+	go test -race -count=1 ./internal/security ./internal/history ./internal/health ./api ./monitor ./dns ./dhcp ./ddns
 	go test -run '^$$' -bench '^BenchmarkAuditQueue$$' -benchmem ./internal/security
 
 deploy: build

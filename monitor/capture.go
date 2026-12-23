@@ -53,7 +53,7 @@ func NewCapture(ctx context.Context, wanIface string, forwards []CaptureTarget, 
 	}
 
 	if len(c.targets) == 0 {
-		log.Println("[Capture] 검사할 TCP 포트포워딩이 없어 비활성화")
+		log.Println("[Capture] Disabled because no forwarded TCP ports need inspection")
 		close(c.done)
 		return c
 	}
@@ -94,7 +94,7 @@ func (c *Capture) addRules() bool {
 		// Remove first (idempotent), then insert at the top of mangle FORWARD.
 		exec.Command("iptables", rebuild("-D", spec)...).Run()
 		if err := exec.Command("iptables", rebuild("-I", spec)...).Run(); err != nil {
-			log.Printf("[Capture] NFLOG 룰 추가 실패 (%s:%d): %v", t.InternalIP, t.InternalPort, err)
+			log.Printf("[Capture] Could not add NFLOG rule for %s:%d: %v", t.InternalIP, t.InternalPort, err)
 			return false
 		}
 	}
@@ -125,7 +125,7 @@ func (c *Capture) run(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			log.Printf("[Capture] NFLOG 종료, 재시작 대기: %v", err)
+			log.Printf("[Capture] NFLOG stopped. Waiting to restart: %v", err)
 			select {
 			case <-time.After(3 * time.Second):
 			case <-ctx.Done():
@@ -157,7 +157,7 @@ func (c *Capture) readOnce(ctx context.Context) error {
 		return 0
 	}
 	errFn := func(e error) int {
-		log.Printf("[Capture] NFLOG 읽기 오류: %v", e)
+		log.Printf("[Capture] NFLOG read error: %v", e)
 		return 0
 	}
 

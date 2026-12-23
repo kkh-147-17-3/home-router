@@ -8,9 +8,11 @@ import (
 	"home-router/internal/history"
 	"home-router/internal/security"
 	"log"
+	"math"
 	"mime"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +28,15 @@ type session struct {
 type attempt struct {
 	count int
 	until time.Time
+}
+
+const loginFailureLimit = 5
+
+func (a attempt) retryAfterSeconds(now time.Time) int {
+	if a.count < loginFailureLimit || !now.Before(a.until) {
+		return 0
+	}
+	return int(math.Ceil(a.until.Sub(now).Seconds()))
 }
 
 func (s *Server) protect(next http.Handler) http.Handler {
@@ -146,8 +157,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	a := s.attempts[ip]
 	limit := ""
 	switch {
-	case a.count >= 5:
+	case a.count >= loginFailureLimit:
 		limit = "ip_limit"
+		w.Header().Set("Retry-After", strconv.Itoa(a.retryAfterSeconds(now)))
 	case len(s.sessions) >= 32:
 		limit = "session_limit"
 	case len(s.attempts) >= 4096:
@@ -176,6 +188,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.sessMu.Unlock()
 		s.journal.TryRecord(security.Event{Kind: "auth.failure", Peer: ip, Outcome: "invalid_password"})
 		log.Printf("[auth] failure peer=%s", ip)
+		if retryAfter := a.retryAfterSeconds(time.Now()); retryAfter > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		}
 		http.Error(w, `{"error":"invalid password"}`, http.StatusUnauthorized)
 		return
 	}
@@ -204,7 +219,17 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAuthCheck(w http.ResponseWriter, r *http.Request) {
 	_, ok := s.lookup(r, false)
-	writeJSON(w, map[string]bool{"authenticated": ok})
+	status := map[string]any{"authenticated": ok}
+	if !ok {
+		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+		s.sessMu.Lock()
+		retryAfter := s.attempts[ip].retryAfterSeconds(time.Now())
+		s.sessMu.Unlock()
+		if retryAfter > 0 {
+			status["retryAfterSeconds"] = retryAfter
+		}
+	}
+	writeJSON(w, status)
 }
 
 func generateToken() string {

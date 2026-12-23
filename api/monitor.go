@@ -69,6 +69,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"serverTime": time.Now().UnixMilli(), "enabled": s.cfg.Monitor.Enabled,
 		"running": s.accessLog.Running(), "verdictTracing": s.accessLog.Tracing(),
 		"traceOverruns": s.accessLog.TraceOverruns.Load(),
+		"sshJournal":    s.accessLog.SSHJournal(),
 		"inspection":    s.accessLog.Inspecting(), "deepInspect": s.cfg.Monitor.DeepInspect,
 		"geoBuiltAt": s.geoCache.Version(), "storage": s.history.Status(), "streamDrops": s.accessLog.Dropped.Load(),
 	})

@@ -14,6 +14,10 @@ import (
 
 // A nil update invalidates the last lease.
 func RunClient(iface string, ctx context.Context) (<-chan *nclient4.Lease, error) {
+	return RunClientObserved(iface, ctx, nil)
+}
+
+func RunClientObserved(iface string, ctx context.Context, observe func(string, time.Time)) (<-chan *nclient4.Lease, error) {
 	out := make(chan *nclient4.Lease)
 	go func() {
 		defer close(out)
@@ -37,6 +41,9 @@ func RunClient(iface string, ctx context.Context) (<-chan *nclient4.Lease, error
 			}
 			if current != nil && !time.Now().Before(expires) {
 				current = nil
+				if observe != nil {
+					observe("expired", expires)
+				}
 				if !send(nil) {
 					return
 				}
@@ -58,9 +65,14 @@ func RunClient(iface string, ctx context.Context) (<-chan *nclient4.Lease, error
 				var nak *nclient4.ErrNak
 				if errors.As(err, &nak) && current != nil {
 					current = nil
+					if observe != nil {
+						observe("nak", time.Time{})
+					}
 					if !send(nil) {
 						return
 					}
+				} else if observe != nil && ctx.Err() == nil {
+					observe("retry", expires)
 				}
 				delay = retry
 				retry = min(retry*2, time.Minute)
@@ -76,6 +88,9 @@ func RunClient(iface string, ctx context.Context) (<-chan *nclient4.Lease, error
 			ttl := next.ACK.IPAddressLeaseTime(0)
 			bits, _ := next.ACK.SubnetMask().Size()
 			if ttl <= 0 || bits == 0 || len(next.ACK.Router()) == 0 || next.ACK.YourIPAddr.IsUnspecified() || next.ACK.YourIPAddr.To4() == nil {
+				if observe != nil {
+					observe("retry", expires)
+				}
 				delay = time.Second
 				continue
 			}
@@ -89,6 +104,9 @@ func RunClient(iface string, ctx context.Context) (<-chan *nclient4.Lease, error
 			}
 			now := time.Now()
 			expires = now.Add(ttl)
+			if observe != nil {
+				observe("bound", expires)
+			}
 			rebind = now.Add(t2)
 			if !send(next) {
 				return

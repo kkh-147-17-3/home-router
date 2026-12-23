@@ -7,6 +7,7 @@ import (
 	"home-router/dhcp"
 	hdns "home-router/dns"
 	"home-router/internal/config"
+	"home-router/internal/health"
 	"home-router/internal/history"
 	"home-router/internal/security"
 	"home-router/monitor"
@@ -18,6 +19,7 @@ import (
 )
 
 type Server struct {
+	health          *health.Tracker
 	pool            *dhcp.Pool
 	cache           *hdns.Cache
 	queryLog        *hdns.QueryLog
@@ -118,6 +120,10 @@ func (s *Server) handler() http.Handler {
 
 	mux.HandleFunc("GET /api/network/wan", s.auth(s.handleNetworkWAN))
 	mux.HandleFunc("GET /api/network/lan", s.auth(s.handleNetworkLAN))
+	mux.HandleFunc("GET /api/health/summary", s.auth(s.handleHealthSummary))
+	mux.HandleFunc("GET /api/health/history", s.auth(s.handleHealthHistory))
+	mux.HandleFunc("GET /api/health/incidents", s.auth(s.handleIncidents))
+	mux.HandleFunc("GET /api/health/incidents/{id}/context", s.auth(s.handleIncidentContext))
 
 	mux.HandleFunc("GET /api/system/config", s.auth(s.handleSystemConfig))
 	mux.HandleFunc("GET /api/system/uptime", s.auth(s.handleSystemUptime))
@@ -178,14 +184,14 @@ func (s *Server) Start(ctx context.Context, addr string) {
 		server.Shutdown(shutCtx)
 	}()
 
-	log.Printf("[Web UI] HTTPS 서버 시작: %s", addr)
+	log.Printf("[Web UI] Starting HTTPS server on %s", addr)
 	ln, err := listenAdmin(ctx, s.lanIface, addr)
 	if err != nil {
 		log.Printf("[Web UI] LAN listen failed: %v", err)
 		return
 	}
 	if err := server.ServeTLS(ln, cert, key); err != nil && err != http.ErrServerClosed {
-		log.Printf("[Web UI] HTTPS 서버 오류: %v", err)
+		log.Printf("[Web UI] HTTPS server error: %v", err)
 	}
 }
 

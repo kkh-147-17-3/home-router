@@ -21,8 +21,9 @@ type Cache struct {
 	maxSize int
 	mu      sync.RWMutex
 
-	hits   atomic.Uint64
-	misses atomic.Uint64
+	hits      atomic.Uint64
+	misses    atomic.Uint64
+	evictions atomic.Uint64
 }
 
 func NewCache(maxSize int) *Cache {
@@ -126,6 +127,7 @@ func (c *Cache) Put(name string, qtype uint16, msg *dns.Msg) {
 	defer c.mu.Unlock()
 
 	// 캐시 용량 초과 시 만료된 엔트리 정리
+	before := len(c.entries)
 	if len(c.entries) >= c.maxSize {
 		c.evictExpired()
 	}
@@ -134,11 +136,33 @@ func (c *Cache) Put(name string, qtype uint16, msg *dns.Msg) {
 	if len(c.entries) >= c.maxSize {
 		c.evictOldest()
 	}
+	if removed := before - len(c.entries); removed > 0 {
+		c.evictions.Add(uint64(removed))
+	}
 
+	stored := msg.Copy()
+	stripOPT(stored)
 	c.entries[key] = cacheEntry{
-		msg: msg.Copy(), storedAt: time.Now(),
+		msg: stored, storedAt: time.Now(),
 		expiresAt: time.Now().Add(time.Duration(ttl) * time.Second),
 	}
+}
+
+func stripOPT(m *dns.Msg) {
+	if len(m.Extra) == 0 {
+		return
+	}
+	filtered := m.Extra[:0]
+	for _, rr := range m.Extra {
+		if rr.Header().Rrtype != dns.TypeOPT {
+			filtered = append(filtered, rr)
+		}
+	}
+	if len(filtered) == 0 {
+		m.Extra = nil
+		return
+	}
+	m.Extra = filtered
 }
 
 func (c *Cache) Stats() CacheStats {
@@ -155,20 +179,22 @@ func (c *Cache) Stats() CacheStats {
 	c.mu.RUnlock()
 
 	return CacheStats{
-		Size:     size,
-		MaxSize:  c.maxSize,
-		Hits:     hits,
-		Misses:   misses,
-		HitRatio: hitRatio,
+		Evictions: c.evictions.Load(),
+		Size:      size,
+		MaxSize:   c.maxSize,
+		Hits:      hits,
+		Misses:    misses,
+		HitRatio:  hitRatio,
 	}
 }
 
 type CacheStats struct {
-	Size     int     `json:"size"`
-	MaxSize  int     `json:"maxSize"`
-	Hits     uint64  `json:"hits"`
-	Misses   uint64  `json:"misses"`
-	HitRatio float64 `json:"hitRatio"`
+	Evictions uint64  `json:"evictions"`
+	Size      int     `json:"size"`
+	MaxSize   int     `json:"maxSize"`
+	Hits      uint64  `json:"hits"`
+	Misses    uint64  `json:"misses"`
+	HitRatio  float64 `json:"hitRatio"`
 }
 
 func cacheKey(name string, qtype uint16) string {

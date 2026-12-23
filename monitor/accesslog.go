@@ -30,6 +30,11 @@ type AccessEntry struct {
 	Action        string    `json:"action"`
 	VerdictSource string    `json:"verdictSource,omitempty"`
 	Reason        string    `json:"reason"`
+
+	TCPConfirmedAt     *time.Time `json:"tcpConfirmedAt,omitempty"`
+	SSHAuthenticatedAt *time.Time `json:"sshAuthenticatedAt,omitempty"`
+	localInput         bool
+	initialSYN         bool
 }
 
 type AccessLog struct {
@@ -43,6 +48,7 @@ type AccessLog struct {
 	running       atomic.Bool
 	tracing       atomic.Bool
 	inspection    atomic.Bool
+	sshJournal    atomic.Bool
 	Store         *history.Store
 	Dropped       atomic.Uint64
 	TraceOverruns atomic.Uint64
@@ -227,6 +233,7 @@ func topNItems(m map[string]int, n int) []TopItem {
 
 func (a *AccessLog) Running() bool    { return a.running.Load() }
 func (a *AccessLog) Tracing() bool    { return a.tracing.Load() }
+func (a *AccessLog) SSHJournal() bool { return a.sshJournal.Load() }
 func (a *AccessLog) Inspecting() bool { return a.inspection.Load() }
 
 // WAN FORWARD records have already undergone DNAT. Multiple external

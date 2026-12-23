@@ -114,6 +114,8 @@ func (e traceEvent) packet(now time.Time) (AccessEntry, bool) {
 		SourceIP: netip.AddrFrom4([4]byte(h[12:16])).String(), DestIP: netip.AddrFrom4([4]byte(h[16:20])).String()}
 	switch h[9] {
 	case unix.IPPROTO_TCP, unix.IPPROTO_UDP, unix.IPPROTO_SCTP:
+		a.localInput = e.chain == "input"
+		a.initialSYN = h[9] == unix.IPPROTO_TCP && len(e.transport) >= 14 && e.transport[13]&0x17 == 0x02
 		a.Protocol = map[byte]string{unix.IPPROTO_TCP: "tcp", unix.IPPROTO_UDP: "udp", unix.IPPROTO_SCTP: "sctp"}[h[9]]
 		if len(e.transport) >= 4 {
 			a.SourcePort = int(binary.BigEndian.Uint16(e.transport))

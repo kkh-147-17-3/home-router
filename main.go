@@ -8,6 +8,7 @@ import (
 	"home-router/dhcp"
 	hdns "home-router/dns"
 	"home-router/internal/config"
+	"home-router/internal/health"
 	"home-router/internal/history"
 	"home-router/internal/iface"
 	"home-router/internal/security"
@@ -29,7 +30,7 @@ import (
 
 func main() {
 	// 1. config 읽기
-	log.Println("[1/7] 설정 파일 읽는 중...")
+	log.Println("[1/7] Reading configuration...")
 	path := flag.String("config", "config.yml", "YAML settings file")
 	check := flag.Bool("check", false, "validate settings and exit without changing networking")
 	flag.Parse()
@@ -55,26 +56,26 @@ func main() {
 		defer journal.Close()
 		journal.TryRecord(security.Event{Kind: "config.snapshot", Fingerprint: security.ForwardDigest(cfg.PortForwarding)})
 	}
-	log.Println("[1/7] 설정 파일 로드 완료")
+	log.Println("[1/7] Configuration loaded")
 
 	// 2. LAN IP 설정
-	log.Println("[2/7] LAN 인터페이스 설정 중...")
+	log.Println("[2/7] Configuring LAN interface...")
 	lanIface, err := iface.FindInterfaceByMac(cfg.Network.Lan.MacAddress)
 	if err != nil {
-		log.Fatalf("LAN 인터페이스를 찾을 수 없습니다: %v", err)
+		log.Fatalf("LAN interface not found: %v", err)
 	}
 
-	log.Println("[3/7] WAN 인터페이스 찾는 중...")
+	log.Println("[3/7] Looking for WAN interface...")
 	wanIface, err := iface.FindInterfaceByMac(cfg.Network.Wan.MacAddress)
 	if err != nil {
-		log.Fatalf("WAN 인터페이스를 찾을 수 없습니다: %v", err)
+		log.Fatalf("WAN interface not found: %v", err)
 	}
 
 	err = network.SetIP(cfg.Network.Lan.MacAddress, cfg.Network.Lan.Subnet)
 	if err != nil {
-		log.Fatalf("LAN IP 설정에 실패했습니다: %v", err)
+		log.Fatalf("Could not configure LAN IP: %v", err)
 	}
-	log.Printf("[2/7] LAN 설정 완료 (인터페이스: %s, 서브넷: %s)", lanIface.Attrs().Name, cfg.Network.Lan.Subnet)
+	log.Printf("[2/7] LAN configured (interface: %s, subnet: %s)", lanIface.Attrs().Name, cfg.Network.Lan.Subnet)
 
 	leaseFile := cfg.Dhcp.LeaseFile
 	if leaseFile == "" {
@@ -98,16 +99,16 @@ func main() {
 	}
 	// WAN 링크 활성화 (DHCP 클라이언트가 DISCOVER 송신하려면 link UP 필요)
 	if err := network.LinkUp(wanIface); err != nil {
-		log.Fatalf("WAN 인터페이스 활성화에 실패했습니다: %v", err)
+		log.Fatalf("Could not enable WAN interface: %v", err)
 	}
 
 	// 3. NAT 활성화
-	log.Printf("[3/7] NAT 활성화 중 (인터페이스: %s)...", wanIface.Attrs().Name)
+	log.Printf("[3/7] Enabling NAT on %s...", wanIface.Attrs().Name)
 	err = nat.Enable(wanIface.Attrs().Name, lanIface.Attrs().Name)
 	if err != nil {
-		log.Fatalf("NAT 활성화에 실패했습니다: %v", err)
+		log.Fatalf("Could not enable NAT: %v", err)
 	}
-	log.Println("[3/7] NAT 활성화 완료")
+	log.Println("[3/7] NAT enabled")
 
 	apply := func(c *config.Config, ip string) error { return nat.Apply(c, wanIface.Attrs().Name, ip) }
 	if err := apply(cfg, ""); err != nil {
@@ -116,13 +117,24 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
+	var tracker *health.Tracker
+	if cfg.Health.Enabled {
+		tracker = health.New(cfg.Health, cfg.Monitor.RetentionDays)
+		defer func() {
+			if err := tracker.Close(); err != nil {
+				log.Printf("[health] close: %v", err)
+			}
+		}()
+		pool.Observe = tracker.DHCP
+	}
+
 	// 4. DNS 서버 시작
 	var dnsBlocker *hdns.Blocker
 	var dnsCache *hdns.Cache
 	var dnsQueryLog *hdns.QueryLog
 	var dnsServer *hdns.Server
 	if cfg.Dns.Enabled {
-		log.Println("[4/7] DNS 서버 시작 중...")
+		log.Println("[4/7] Starting DNS server...")
 		dnsBlocker = hdns.NewBlocker(cfg.Dns.Blocklists, cfg.Dns.Whitelist, filepath.Join(filepath.Dir(cfg.Monitor.Database), "blocklist"))
 		dnsBlocker.SetAdFilters(cfg.Dns.AdFilters)
 		dnsCache = hdns.NewCache(cfg.Dns.CacheSize)
@@ -131,7 +143,10 @@ func main() {
 		dnsQueryLog.Label = pool.Label
 		if journal != nil {
 			dnsQueryLog.Device = func(ip string) string { return journal.Device(pool.DeviceMAC(ip)) }
-			dnsBlocker.OnReload = func(ok, cached bool, last time.Time) {
+		}
+		dnsBlocker.OnReload = func(ok, cached bool, last time.Time) {
+			tracker.Blocklist(ok, cached)
+			if journal != nil {
 				result := "failure"
 				if ok {
 					result = "success"
@@ -150,6 +165,9 @@ func main() {
 		}
 
 		dnsServer = hdns.NewServer(listenAddr, cfg.Dns.Upstream, dnsBlocker, dnsCache, dnsQueryLog)
+		if tracker != nil {
+			dnsServer.Observe = tracker.Query
+		}
 		go func() {
 			for ctx.Err() == nil {
 				if err := dnsServer.Run(ctx); err != nil {
@@ -166,7 +184,7 @@ func main() {
 	}
 
 	// 5. DHCP 서버 시작 (인터페이스 복구 자동 재시작)
-	log.Printf("[5/7] DHCP 서버 시작 중 (인터페이스: %s, 범위: %s ~ %s)...", lanIface.Attrs().Name, cfg.Dhcp.Server.RangeStart, cfg.Dhcp.Server.RangeEnd)
+	log.Printf("[5/7] Starting DHCP server on %s (range: %s to %s)...", lanIface.Attrs().Name, cfg.Dhcp.Server.RangeStart, cfg.Dhcp.Server.RangeEnd)
 	go func() {
 		lanName := lanIface.Attrs().Name
 		for {
@@ -182,7 +200,8 @@ func main() {
 			if ctx.Err() != nil {
 				return
 			}
-			log.Printf("[DHCP Server] 종료: %v, 인터페이스 복구 대기 중...", err)
+			log.Printf("[DHCP Server] Stopped: %v. Waiting for the interface to recover...", err)
+			tracker.DHCP("stopped", 0)
 
 			select {
 			case <-ctx.Done():
@@ -200,12 +219,12 @@ func main() {
 			}
 
 			if setErr := network.SetIP(cfg.Network.Lan.MacAddress, cfg.Network.Lan.Subnet); setErr != nil {
-				log.Printf("[LAN] IP 재설정 실패: %v", setErr)
+				log.Printf("[LAN] Could not restore IP address: %v", setErr)
 			}
-			log.Printf("[DHCP Server] 인터페이스 복구됨 (%s), 재시작", lanName)
+			log.Printf("[DHCP Server] Interface %s recovered. Restarting...", lanName)
 		}
 	}()
-	log.Println("[5/7] DHCP 서버 기동 요청")
+	log.Println("[5/7] DHCP server startup requested")
 
 	// DDNS Manager
 	ddnsMgr := ddns.NewManager(
@@ -240,7 +259,7 @@ func main() {
 	if cfg.Monitor.Enabled {
 		watcher := monitor.NewWatcher(ctx, wanIface.Attrs().Name, accessLog, geoCache)
 		defer watcher.Stop()
-		log.Println("[Monitor] WAN 접근 모니터링 시작")
+		log.Println("[Monitor] Starting WAN access monitoring")
 	}
 
 	// 포워딩된 서비스로 들어오는 인바운드 요청의 애플리케이션 계층(SNI/HTTP Host·method) 캡처
@@ -264,7 +283,7 @@ func main() {
 		capture = monitor.NewCapture(sub, wanIface.Attrs().Name, targets, accessLog, geoCache)
 	}
 	resetCapture(cfg.PortForwarding)
-	outbound := &monitor.Outbound{}
+	outbound := &monitor.Outbound{AccessLog: accessLog, CountFlows: tracker != nil}
 	if journal != nil {
 		outbound.OnSample = func(bytes map[string]int64) {
 			if !journal.Sampling() {
@@ -317,7 +336,7 @@ func main() {
 	// 6. Web UI 서버 시작
 	var apiServer *api.Server
 	if cfg.Web.Enabled {
-		log.Println("[6/7] Web UI 서버 시작 중...")
+		log.Println("[6/7] Starting web server...")
 		listen := cfg.Web.Listen
 		var staticFS fs.FS
 		distFS, err := fs.Sub(web.DistFS, "dist")
@@ -332,18 +351,77 @@ func main() {
 			wanIface.Attrs().Name, lanIface.Attrs().Name, staticFS,
 			ddnsMgr, accessLog, geoCache)
 		apiServer.SetJournal(journal, outbound)
+		apiServer.SetHealth(tracker)
 		apiServer.SetNetworkHooks(apply, resetCapture)
 		go apiServer.Start(ctx, listen)
-		log.Printf("[6/7] Web UI 기동 요청 (%s)", listen)
+		log.Printf("[6/7] Web server startup requested (%s)", listen)
+	}
+
+	if tracker != nil {
+		src := health.Sources{
+			WAN: wanIface.Attrs().Name, LAN: lanIface.Attrs().Name,
+			Upstreams: cfg.Dns.Upstream,
+			Forwards:  func() []config.PortForwardEntry { return cfg.PortForwarding },
+		}
+		if cfg.Dns.Enabled {
+			src.DNS = cfg.Dns.Listen
+		}
+		if apiServer != nil {
+			src.CertFile = cfg.Web.CertFile
+			src.Forwards = apiServer.ForwardTargets
+		}
+		src.App = func() health.App {
+			var v health.App
+			v.Free, v.Capacity = pool.Capacity()
+			v.HistoryOK, v.Dropped = store.WriterHealth()
+			v.Dropped += accessLog.Dropped.Load()
+			v.MonitorEnabled, v.Running = cfg.Monitor.Enabled, accessLog.Running()
+			v.Overruns = accessLog.TraceOverruns.Load()
+			if cfg.Monitor.Enabled {
+				sample := outbound.Snapshot()
+				if sample.State == "ok" || sample.State == "partial" {
+					v.FlowAt = sample.Time
+					v.FlowRate = sample.Connections.Rate
+					for _, c := range sample.Connections.Devices {
+						v.Flows = append(v.Flows, health.ClientFlows{IP: c.IP, Count: c.Count, Rate: c.Rate})
+					}
+				}
+			}
+			if dnsServer != nil {
+				stats := dnsCache.Stats()
+				v.CacheSize, v.CacheLimit, v.Evictions = stats.Size, stats.MaxSize, stats.Evictions
+				v.DNSReady = dnsServer.Ready()
+				v.Dropped += dnsQueryLog.Dropped.Load()
+			}
+			d := ddnsMgr.Status()
+			v.DDNS, v.DDNSName, v.DDNSIP = d.Enabled, d.Domain, d.LastIP
+			v.DDNSMismatch = d.LastError != "" || (d.LastIP != "" && d.LastIP != d.LastSuccessIP && !d.ChangedAt.IsZero() && time.Since(d.ChangedAt) > time.Minute)
+			if apiServer != nil {
+				v.DDNSProxied = apiServer.DDNSProxied()
+			} else {
+				v.DDNSProxied = cfg.Ddns.Proxied
+			}
+			return v
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			// History restoration must never delay DNS, LAN DHCP or WAN setup.
+			if err := tracker.Open(); err != nil {
+				log.Printf("[health] in-memory history only: %v", err)
+			}
+			tracker.Run(ctx, src)
+		}()
+		defer func() { cancel(); <-done }()
 	}
 
 	// 7. DHCP 클라이언트 시작 (WAN IP 받기)
-	log.Printf("[7/7] DHCP 클라이언트 시작 중 (인터페이스: %s)...", wanIface.Attrs().Name)
-	client, err := dhcp.RunClient(wanIface.Attrs().Name, ctx)
+	log.Printf("[7/7] Starting DHCP client on %s...", wanIface.Attrs().Name)
+	client, err := dhcp.RunClientObserved(wanIface.Attrs().Name, ctx, tracker.WANLease)
 	if err != nil {
-		log.Fatalf("DHCP 클라이언트 시작에 실패했습니다: %v", err)
+		log.Fatalf("Could not start DHCP client: %v", err)
 	}
-	log.Println("[7/7] DHCP 클라이언트 시작 완료, WAN IP 대기 중...")
+	log.Println("[7/7] DHCP client started. Waiting for WAN IP...")
 
 	var current, announced string
 	var gateway net.IP
@@ -405,6 +483,7 @@ func main() {
 				}
 				journal.TryRecord(security.Event{Kind: "wan.address", Before: announced, After: addr, Target: addr, Outcome: "success"})
 				announced = addr
+				tracker.WANAddress(addr)
 				ddnsMgr.UpdateIP(addr)
 			}
 			if !started && dnsBlocker != nil && addr != "" {
@@ -413,8 +492,10 @@ func main() {
 			}
 			return nil
 		}
-		if err := reconcile(); err != nil {
-			log.Printf("[WAN] retry: %v", err)
+		reconcileErr := reconcile()
+		tracker.WANApplied(reconcileErr == nil)
+		if reconcileErr != nil {
+			log.Printf("[WAN] retry: %v", reconcileErr)
 			retry = time.After(5 * time.Second)
 		}
 	}

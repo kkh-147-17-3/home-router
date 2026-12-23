@@ -77,6 +77,10 @@ func EnableConntrackAcct() {
 
 // ReadConntrack reads conntrack entries from proc or falls back to conntrack CLI.
 func ReadConntrack(lanSubnet string) ([]ConnEntry, error) {
+	return readConntrack(lanSubnet, nil)
+}
+
+func readConntrack(lanSubnet string, established map[flow]bool) ([]ConnEntry, error) {
 	_, lanNet, err := net.ParseCIDR(lanSubnet)
 	if err != nil {
 		return nil, fmt.Errorf("invalid LAN subnet: %w", err)
@@ -89,7 +93,7 @@ func ReadConntrack(lanSubnet string) ([]ConnEntry, error) {
 
 	var entries []ConnEntry
 	for _, line := range lines {
-		if entry, ok := parseConnLine(line, lanNet); ok {
+		if entry, ok := parseConnSnapshot(line, lanNet, established); ok {
 			entries = append(entries, entry)
 		}
 	}
@@ -120,6 +124,10 @@ func readConntrackLines() ([]string, error) {
 }
 
 func parseConnLine(line string, lanNet *net.IPNet) (ConnEntry, bool) {
+	return parseConnSnapshot(line, lanNet, nil)
+}
+
+func parseConnSnapshot(line string, lanNet *net.IPNet, established map[flow]bool) (ConnEntry, bool) {
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return ConnEntry{}, false
@@ -174,6 +182,16 @@ func parseConnLine(line string, lanNet *net.IPNet) (ConnEntry, bool) {
 
 	// Only include connections originating from LAN
 	if !lanNet.Contains(net.ParseIP(srcIP)) {
+		// WAN observations are taken after DNAT, before any SNAT. The
+		// reply's source is the actual destination at that hook.
+		if established != nil && proto == "tcp" && state == "ESTABLISHED" &&
+			strings.Contains(line, "[ASSURED]") && len(sports) == 2 {
+			sp, _ := strconv.Atoi(sports[0])
+			dp, _ := strconv.Atoi(sports[1])
+			if sp > 0 && dp > 0 {
+				established[flow{srcIP, srcIPs[1], proto, sp, dp}] = true
+			}
+		}
 		return ConnEntry{}, false
 	}
 

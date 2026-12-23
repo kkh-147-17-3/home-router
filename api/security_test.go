@@ -1,12 +1,14 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"golang.org/x/crypto/bcrypt"
 	"home-router/internal/config"
 	"home-router/monitor"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -83,26 +85,60 @@ func TestRollback(t *testing.T) {
 func TestLoginLimitAndOrigin(t *testing.T) {
 	s := fixture(t)
 	h := s.handler()
-	post := func(origin string) int {
+	const peer = "192.0.2.10"
+	post := func(origin string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "https://router.test/api/auth/login", strings.NewReader(`{"password":"mismatch"}`))
+		r.RemoteAddr = peer + ":1234"
 		r.Header.Set("Content-Type", "application/json")
 		if origin != "" {
 			r.Header.Set("Origin", origin)
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		return w.Code
+		return w
 	}
-	if post("https://other.test") != http.StatusForbidden {
-		t.Fatal("cross-origin write")
+	check := func(ip string) int {
+		r := httptest.NewRequest("GET", "https://router.test/api/auth/check", nil)
+		r.RemoteAddr = ip + ":1234"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var status struct {
+			RetryAfterSeconds int `json:"retryAfterSeconds"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &status); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("auth check returned %d, %v", w.Code, err)
+		}
+		return status.RetryAfterSeconds
 	}
-	for i := 0; i < 5; i++ {
-		if post("") != 401 {
-			t.Fatal("invalid limit")
+	assertRetryAfter := func(w *httptest.ResponseRecorder, wantStatus int) {
+		t.Helper()
+		delay, err := strconv.Atoi(w.Header().Get("Retry-After"))
+		if w.Code != wantStatus || err != nil || delay < 1 || delay > 300 {
+			t.Fatalf("got status %d and Retry-After %q, want status %d and a delay in 1–300 seconds", w.Code, w.Header().Get("Retry-After"), wantStatus)
 		}
 	}
-	if post("") != 429 {
-		t.Fatal("no limit")
+	if post("https://other.test").Code != http.StatusForbidden {
+		t.Fatal("cross-origin write")
+	}
+	for i := 0; i < 4; i++ {
+		if w := post(""); w.Code != http.StatusUnauthorized || w.Header().Get("Retry-After") != "" {
+			t.Fatalf("attempt %d should fail without a retry delay", i+1)
+		}
+	}
+	assertRetryAfter(post(""), http.StatusUnauthorized)
+	assertRetryAfter(post(""), http.StatusTooManyRequests)
+	if delay := check(peer); delay < 1 || delay > 300 {
+		t.Fatalf("auth check during lockout returned retry delay %d", delay)
+	}
+	if delay := check("192.0.2.11"); delay != 0 {
+		t.Fatalf("auth check from a different address returned retry delay %d", delay)
+	}
+	s.attempts[peer] = attempt{count: 5, until: time.Now().Add(-time.Second)}
+	if delay := check(peer); delay != 0 {
+		t.Fatalf("auth check after expiry returned retry delay %d", delay)
+	}
+	if w := post(""); w.Code != http.StatusUnauthorized || w.Header().Get("Retry-After") != "" {
+		t.Fatal("expired lockout should allow a new attempt")
 	}
 }
 func TestPartialDDNSUpdate(t *testing.T) {

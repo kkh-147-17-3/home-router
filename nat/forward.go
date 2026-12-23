@@ -28,14 +28,14 @@ func Enable(wanIface, lanIface string) error {
 	exec.Command("iptables", "-D", "FORWARD", "-j", chainName).Run()
 	err = exec.Command("iptables", "-I", "FORWARD", "1", "-j", chainName).Run()
 	if err != nil {
-		return fmt.Errorf("FORWARD → %s 점프 룰 추가 실패: %w", chainName, err)
+		return fmt.Errorf("Could not add FORWARD jump to %s: %w", chainName, err)
 	}
 
 	// 3. LAN → WAN 포워딩 허용
 	err = exec.Command("iptables", "-A", chainName,
 		"-i", lanIface, "-o", wanIface, "-j", "ACCEPT").Run()
 	if err != nil {
-		return fmt.Errorf("LAN→WAN FORWARD 룰 추가 실패: %w", err)
+		return fmt.Errorf("Could not add LAN to WAN FORWARD rule: %w", err)
 	}
 
 	// 4. WAN → LAN 응답 트래픽 허용 (RELATED,ESTABLISHED)
@@ -44,14 +44,14 @@ func Enable(wanIface, lanIface string) error {
 		"-m", "state", "--state", "RELATED,ESTABLISHED",
 		"-j", "ACCEPT").Run()
 	if err != nil {
-		return fmt.Errorf("WAN→LAN FORWARD 룰 추가 실패: %w", err)
+		return fmt.Errorf("Could not add WAN to LAN FORWARD rule: %w", err)
 	}
 
 	// 4-1. LAN → LAN 포워딩 허용 (Hairpin NAT)
 	err = exec.Command("iptables", "-A", chainName,
 		"-i", lanIface, "-o", lanIface, "-j", "ACCEPT").Run()
 	if err != nil {
-		return fmt.Errorf("LAN→LAN FORWARD 룰 추가 실패: %w", err)
+		return fmt.Errorf("Could not add LAN to LAN FORWARD rule: %w", err)
 	}
 
 	// 5. MASQUERADE (NAT)
@@ -60,14 +60,14 @@ func Enable(wanIface, lanIface string) error {
 	err = exec.Command("iptables", "-t", "nat", "-A", "POSTROUTING",
 		"-o", wanIface, "-j", "MASQUERADE").Run()
 	if err != nil {
-		return fmt.Errorf("MASQUERADE 룰 추가 실패: %w", err)
+		return fmt.Errorf("Could not add MASQUERADE rule: %w", err)
 	}
 
 	// 6. INPUT: LAN에서 라우터로의 트래픽 허용
 	exec.Command("iptables", "-D", "INPUT", "-i", lanIface, "-j", "ACCEPT").Run()
 	err = exec.Command("iptables", "-I", "INPUT", "-i", lanIface, "-j", "ACCEPT").Run()
 	if err != nil {
-		return fmt.Errorf("INPUT 룰 추가 실패: %w", err)
+		return fmt.Errorf("Could not add INPUT rule: %w", err)
 	}
 
 	// 7. TCP MSS Clamping (MTU 불일치로 인한 패킷 드랍 방지)
@@ -78,7 +78,7 @@ func Enable(wanIface, lanIface string) error {
 		"-p", "tcp", "--tcp-flags", "SYN,RST", "SYN",
 		"-j", "TCPMSS", "--clamp-mss-to-pmtu").Run()
 	if err != nil {
-		return fmt.Errorf("MSS clamping 룰 추가 실패: %w", err)
+		return fmt.Errorf("Could not add MSS clamping rule: %w", err)
 	}
 
 	return nil

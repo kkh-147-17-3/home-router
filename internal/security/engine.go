@@ -108,18 +108,18 @@ func (a *analysis) evaluate(e Event) {
 		if len(proof) < r.Threshold {
 			return
 		}
-		reason := fmt.Sprintf("%d분 내 로그인 실패 %d회 이상", r.Window, r.Threshold)
+		reason := fmt.Sprintf("Within %d min, at least %d failed login attempts", r.Window, r.Threshold)
 		if e.Kind == "auth.success" {
-			emit(id, "critical", reason+" 후 로그인 성공", proof...)
+			emit(id, "critical", reason+", followed by a successful login", proof...)
 		} else {
 			emit(id, "high", reason, proof...)
 		}
 	case "nat.forward.add", "nat.forward.remove", "nat.reapply":
 		if e.Outcome != "success" {
 			if e.Rollback == "failed" {
-				emit("port_forward_failure", "critical", "포워딩 변경과 복구 모두 실패")
+				emit("port_forward_failure", "critical", "Port forwarding change and rollback both failed")
 			} else {
-				emit("port_forward_failure", "high", "포워딩 적용 또는 저장 실패")
+				emit("port_forward_failure", "high", "Could not apply or save port forwarding")
 			}
 			return
 		}
@@ -129,35 +129,35 @@ func (a *analysis) evaluate(e Event) {
 		var data string
 		var old Event
 		if e.Session != "" && a.scan(a.tx.QueryRow("SELECT data FROM security_events WHERE kind='nat.forward.remove' AND session_ref=? AND target=? AND outcome='success' AND observed_ms>? AND observed_ms<=? ORDER BY seq DESC LIMIT 1", e.Session, key, e.At-10*minute, e.At), &data) && json.Unmarshal([]byte(data), &old) == nil && old.Before != e.After {
-			emit("port_forward_change", "high", "같은 세션에서 포워딩 내부 대상 교체", old)
+			emit("port_forward_change", "high", "Port forwarding target changed in the same session", old)
 		} else {
-			emit("port_forward_change", "medium", "새 포워딩 규칙 적용")
+			emit("port_forward_change", "medium", "New port forwarding rule applied")
 		}
 	case "storage.gap":
 		if key == "events.db" || key == "audit" || key == "security.db" {
 			a.exec("UPDATE samples SET coverage=-1 WHERE slot>=?", e.At/(15*minute)*(15*minute)-15*minute)
 		}
-		emit("storage_failure", "high", "이벤트 저장 장애 또는 누락")
+		emit("storage_failure", "high", "Event storage failed or events were lost")
 	case "collector.status":
 		if e.Outcome == "recovered" {
 			a.recover("collector_failure:"+key, e)
 			return
 		}
 		if e.Count >= int64(a.rules["collector_failure"].Seconds)*1000 {
-			emit("collector_failure", "high", "수집기 중단 지속")
+			emit("collector_failure", "high", "Collector remains offline")
 		}
 	case "dns.filter":
 		if e.Outcome == "disabled" {
-			emit("ad_filter_disabled", "low", "광고 필터 해제")
+			emit("ad_filter_disabled", "low", "Ad filter disabled")
 		}
 	case "ddns.mismatch":
 		key = e.Service + "/" + e.Target
 		if e.Count >= int64(a.rules["ddns_failure"].Window)*minute {
-			emit("ddns_failure", "medium", "WAN 주소와 DDNS 성공 주소 불일치")
+			emit("ddns_failure", "medium", "WAN address differs from the last successful DDNS update")
 		}
 	case "dns.reload", "ddns.update":
 		id := "blocklist_failure"
-		label := "차단 목록"
+		label := "Blocklist"
 		if e.Kind == "ddns.update" {
 			id = "ddns_failure"
 			label = "DDNS"
@@ -182,7 +182,7 @@ func (a *analysis) evaluate(e Event) {
 		list = append(list, e)
 		if len(list) >= r.Threshold {
 			list = list[len(list)-r.Threshold:]
-			emit(id, "medium", fmt.Sprintf("%s 갱신 %d회 연속 실패", label, r.Threshold), list...)
+			emit(id, "medium", fmt.Sprintf("%s update failed %d times in a row", label, r.Threshold), list...)
 		}
 		a.put(stateKey, e.At+day, list)
 	case "lease.bound", "lease.initial", "lease.renew":
@@ -200,7 +200,7 @@ func (a *analysis) evaluate(e Event) {
 		}
 		if n == 1 && e.Kind == "lease.bound" {
 			key = e.Device
-			emit("new_device", "low", "처음 확인된 DHCP 임대")
+			emit("new_device", "low", "First DHCP lease for this device")
 		}
 	}
 }

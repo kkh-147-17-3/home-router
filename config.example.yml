@@ -40,6 +40,15 @@ monitor:
   retention_days: 7
   max_mb: 128
   geoip_db: "" # bundled DB-IP Lite
+health:
+  # Independent of WAN access logging. Set active_probes to false for passive collection.
+  enabled: true
+  active_probes: true
+  targets: ["1.1.1.1", "8.8.8.8"] # ICMP, TCP/443 on ICMP failure
+  check_forwards: false # optional TCP checks of configured LAN destinations
+  # http_checks: # HEAD / on the LAN target of an existing TCP forward
+  #   - {external_port: 443, host: service.example.org, https: true}
+  # cloudflared_ready_port: 20241 # optional local metrics port, GET /ready
 ddns:
   enabled: false
   allowed_hosts: []

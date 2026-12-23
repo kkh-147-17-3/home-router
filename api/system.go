@@ -28,6 +28,7 @@ func (s *Server) handleSystemConfig(w http.ResponseWriter, r *http.Request) {
 		"web":     map[string]any{"enabled": c.Web.Enabled, "listen": c.Web.Listen, "tls": true},
 		"ddns":    map[string]any{"enabled": c.Ddns.Enabled, "provider": c.Ddns.Provider, "domain": c.Ddns.Domain, "token_configured": c.Ddns.Token != ""},
 		"monitor": c.Monitor,
+		"health":  c.Health,
 	})
 	if err != nil {
 		http.Error(w, `{"error":"failed to marshal config"}`, http.StatusInternalServerError)
@@ -70,7 +71,14 @@ func (s *Server) handleSystemLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	args := []string{"-u", unit, "-n", lines, "-o", "json", "--no-pager"}
-	if since := r.URL.Query().Get("since"); since != "" {
+	if r.URL.Query().Has("at") {
+		at, err := strconv.ParseInt(r.URL.Query().Get("at"), 10, 64)
+		if err != nil || at < 180000 || at > time.Now().Add(time.Minute).UnixMilli() {
+			http.Error(w, "invalid incident time", http.StatusBadRequest)
+			return
+		}
+		args = append(args, "--since", "@"+strconv.FormatInt(at/1000-180, 10), "--until", "@"+strconv.FormatInt(at/1000+181, 10))
+	} else if since := r.URL.Query().Get("since"); since != "" {
 		args = append(args, "--since", since)
 	}
 	if priority := r.URL.Query().Get("priority"); priority != "" {
